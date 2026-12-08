@@ -6,12 +6,18 @@
   root.Where2PHours = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   // One Overpass request per search. dresel.systems publishes free continental
-  // extracts, sends CORS headers, and allows small projects. The main
-  // overpass-api.de instance asks apps not to use it.
+  // extracts and sends CORS headers. overpass-api.de is only the fallback
+  // when that extract returns an error or times out.
   var DRESEL = "https://ovp.dresel.systems/";
-  var NAME_RADIUS = 160;
+  var OVERPASS_FALLBACK = "https://overpass-api.de/api/interpreter";
   var TOILET_RADIUS = 50;
-  var MATCH_RADIUS = 180;
+  var WEAK_RADIUS = 80;
+  var NAMED_RADIUS = 250;
+  var BBOX_PAD = 300;
+  var SERVER_TIMEOUT = 25;
+  // Longer than the server timeout so a slow cellular response, including a
+  // timeout remark, arrives instead of the client aborting first.
+  var CLIENT_TIMEOUT_MS = 32000;
 
   // Words that show up on lots of businesses. They can be part of a phrase,
   // but a match cannot rest on one of these alone.
@@ -48,16 +54,6 @@
   function tokensOf(value) {
     return normalizeName(value).split(" ").filter(function (token) {
       return token.length >= 2;
-    });
-  }
-
-  function significantTokens(place) {
-    var city = {};
-    tokensOf(place && place.city).forEach(function (token) {
-      city[token] = true;
-    });
-    return tokensOf(place && place.name).filter(function (token) {
-      return token.length >= 3 && !GENERIC_TOKEN[token] && !city[token] && !/^\d+$/.test(token);
     });
   }
 
@@ -117,29 +113,6 @@
     return unionSize ? inter / unionSize : 0;
   }
 
-  function escapeRegex(token) {
-    return String(token).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
-  function namePattern(place) {
-    var tokens = significantTokens(place);
-    if (!tokens.length) {
-      return "";
-    }
-    var phrase = tokens.map(escapeRegex).join(".{0,24}");
-    var extras = [];
-    tokens.forEach(function (token) {
-      if (token.length >= 5 && !COMMON_TOKEN[token] && extras.indexOf(token) === -1) {
-        extras.push(token);
-      }
-    });
-    if (!extras.length || (tokens.length === 1 && extras.length === 1 && extras[0] === tokens[0])) {
-      return phrase;
-    }
-    var parts = [phrase].concat(extras.map(escapeRegex));
-    return "(" + parts.join("|") + ")";
-  }
-
   function endpointsFor(lat, lng) {
     var latitude = Number(lat);
     var longitude = Number(lng);
@@ -157,33 +130,57 @@
     } else if (longitude >= 60) {
       region = "api-as";
     }
-    return [DRESEL + region + "/interpreter"];
+    return [DRESEL + region + "/interpreter", OVERPASS_FALLBACK];
   }
 
   function buildOverpassQuery(places) {
-    var clauses = [];
+    var points = [];
     (places || []).forEach(function (place) {
       var lat = Number(place.latitude);
       var lng = Number(place.longitude);
       if (!isFinite(lat) || !isFinite(lng)) {
         return;
       }
-      var pattern = namePattern(place).replace(/"/g, "");
-      if (pattern) {
-        clauses.push(
-          'nwr["opening_hours"]["name"~"' + pattern + '",i](around:' + NAME_RADIUS + "," + lat + "," + lng + ");"
-        );
-      }
-      clauses.push(
-        'nwr["amenity"="toilets"]["opening_hours"](around:' + TOILET_RADIUS + "," + lat + "," + lng + ");"
-      );
+      points.push({ lat: lat, lng: lng });
     });
-    if (!clauses.length) {
+    if (!points.length) {
       return "";
     }
-    return "[out:json][timeout:12];\n/* Where2P opening hours. One request per search. */\n(\n" +
-      clauses.join("\n") +
-      "\n);\nout tags center;";
+    var south = points[0].lat;
+    var north = points[0].lat;
+    var west = points[0].lng;
+    var east = points[0].lng;
+    points.forEach(function (point) {
+      south = Math.min(south, point.lat);
+      north = Math.max(north, point.lat);
+      west = Math.min(west, point.lng);
+      east = Math.max(east, point.lng);
+    });
+    var midLat = (south + north) / 2;
+    var latPad = BBOX_PAD / 111320;
+    var lngPad = BBOX_PAD / (111320 * Math.max(0.2, Math.abs(Math.cos(toRadians(midLat)))));
+    south -= latPad;
+    north += latPad;
+    west -= lngPad;
+    east += lngPad;
+    return "[out:json][timeout:" + SERVER_TIMEOUT + "];\n" +
+      "/* Where2P opening hours. One request per search. */\n" +
+      'nwr["opening_hours"](' +
+      south.toFixed(5) + "," + west.toFixed(5) + "," + north.toFixed(5) + "," + east.toFixed(5) +
+      ");\nout tags center;";
+  }
+
+  function overpassFailed(data) {
+    var remark = data && data.remark != null ? String(data.remark).toLowerCase() : "";
+    return remark.indexOf("runtime error") !== -1 || remark.indexOf("timed out") !== -1;
+  }
+
+  function overpassOk(data) {
+    return !!data && Array.isArray(data.elements) && !overpassFailed(data);
+  }
+
+  function hoursCacheable(elements) {
+    return Array.isArray(elements) && elements.length > 0;
   }
 
   function osmElementsFromOverpass(data) {
@@ -213,6 +210,9 @@
         lat: lat,
         lng: lng,
         name: element.tags.name || "",
+        official_name: element.tags.official_name || "",
+        brand: element.tags.brand || "",
+        operator: element.tags.operator || "",
         opening_hours: String(element.tags.opening_hours),
         amenity: element.tags.amenity || ""
       });
@@ -234,6 +234,21 @@
     return 2 * radius * Math.asin(Math.min(1, Math.sqrt(a)));
   }
 
+  function labelScore(placeName, element) {
+    var labels = [element.name, element.official_name, element.brand, element.operator];
+    var best = 0;
+    labels.forEach(function (label) {
+      var score = nameScore(placeName, label);
+      if (score > best) {
+        best = score;
+      }
+    });
+    return {
+      name: nameScore(placeName, element.name),
+      any: best
+    };
+  }
+
   function matchElement(place, elements) {
     var lat = Number(place.latitude);
     var lng = Number(place.longitude);
@@ -242,26 +257,27 @@
     }
     var generic = isGenericRestroomName(place.name);
     var best = null;
-    var bestScore = -1;
+    var bestTier = 0;
     var bestDistance = Infinity;
     (elements || []).forEach(function (element) {
       if (!element || !element.opening_hours) {
         return;
       }
       var distance = metersBetween(lat, lng, element.lat, element.lng);
-      if (distance > MATCH_RADIUS) {
+      if (distance > NAMED_RADIUS) {
         return;
       }
-      var score = nameScore(place.name, element.name);
-      var named = (score >= 0.9 && distance <= MATCH_RADIUS) || (score >= 0.67 && distance <= 80);
+      var scores = labelScore(place.name, element);
+      var strong = !generic && scores.any >= 0.9 && distance <= NAMED_RADIUS;
+      var weak = !generic && scores.name >= 0.67 && distance <= WEAK_RADIUS;
       var toilet = generic && element.amenity === "toilets" && distance <= TOILET_RADIUS;
-      if (!named && !toilet) {
+      var tier = strong ? 3 : (weak ? 2 : (toilet ? 1 : 0));
+      if (!tier) {
         return;
       }
-      var rank = named ? score : 0.4;
-      if (rank > bestScore || (rank === bestScore && distance < bestDistance)) {
+      if (tier > bestTier || (tier === bestTier && distance < bestDistance)) {
         best = element;
-        bestScore = rank;
+        bestTier = tier;
         bestDistance = distance;
       }
     });
@@ -272,9 +288,13 @@
     var list = Array.isArray(elements) ? elements : [];
     return (places || []).map(function (place) {
       var match = matchElement(place, list);
+      var matchedName = "";
+      if (match) {
+        matchedName = match.name || match.brand || match.official_name || "";
+      }
       return Object.assign({}, place, {
         openingHours: match ? match.opening_hours : "",
-        hoursMatchName: match && match.name ? match.name : ""
+        hoursMatchName: matchedName
       });
     });
   }
@@ -432,15 +452,41 @@
     }
   }
 
+  function amenityFlags(place) {
+    place = place || {};
+    return {
+      accessible: place.accessible === true,
+      unisex: place.unisex === true,
+      changing_table: place.changing_table === true
+    };
+  }
+
+  function amenityLabels(place) {
+    var flags = amenityFlags(place);
+    var labels = [];
+    if (flags.accessible) {
+      labels.push("Accessible");
+    }
+    if (flags.unisex) {
+      labels.push("All-gender");
+    }
+    if (flags.changing_table) {
+      labels.push("Changing table");
+    }
+    return labels;
+  }
+
   function matchesFilters(place, filters, date) {
     filters = filters || {};
-    if (filters.accessible && !place.accessible) {
+    place = place || {};
+    var flags = amenityFlags(place);
+    if (filters.accessible && !flags.accessible) {
       return false;
     }
-    if (filters.unisex && !place.unisex) {
+    if (filters.unisex && !flags.unisex) {
       return false;
     }
-    if (filters.changing_table && !place.changing_table) {
+    if (filters.changing_table && !flags.changing_table) {
       return false;
     }
     if (filters.open_now) {
@@ -503,12 +549,19 @@
 
   return {
     endpointsFor: endpointsFor,
-    NAME_RADIUS: NAME_RADIUS,
+    NAMED_RADIUS: NAMED_RADIUS,
     TOILET_RADIUS: TOILET_RADIUS,
+    SERVER_TIMEOUT: SERVER_TIMEOUT,
+    CLIENT_TIMEOUT_MS: CLIENT_TIMEOUT_MS,
     buildOverpassQuery: buildOverpassQuery,
+    overpassFailed: overpassFailed,
+    overpassOk: overpassOk,
+    hoursCacheable: hoursCacheable,
     osmElementsFromOverpass: osmElementsFromOverpass,
     attachHours: attachHours,
     describe: describe,
+    amenityFlags: amenityFlags,
+    amenityLabels: amenityLabels,
     matchesFilters: matchesFilters,
     countText: countText,
     emptyMessage: emptyMessage,

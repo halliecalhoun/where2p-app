@@ -16,7 +16,7 @@ Open `ios/App/App.xcodeproj`. The scheme is **App**. The name on the home screen
 | Display name | Where2P |
 | Deployment target | iOS 15.0 |
 | Devices | iPhone only |
-| Version | 1.1 (build 3) |
+| Version | 1.1 (build 4) |
 | Signing | Automatic, no team set |
 
 ## 1. Tools
@@ -92,7 +92,7 @@ The status bar uses white icons over the teal header, and the header padding use
 
 `ITSAppUsesNonExemptEncryption` is `false` because the app only uses the system HTTPS stack. If App Store Connect still asks about encryption, say it only uses standard HTTPS and qualifies for the exemption.
 
-Each upload needs a new build number. Version 1.1 is build 3 (`MARKETING_VERSION` 1.1, `CURRENT_PROJECT_VERSION` 3) on both Debug and Release. The next upload after this one needs a higher build.
+Each upload needs a new build number. Version 1.1 is build 4 (`MARKETING_VERSION` 1.1, `CURRENT_PROJECT_VERSION` 4) on both Debug and Release. The next upload after this one needs a higher build.
 
 ## 7. App Store Connect listing
 
@@ -245,7 +245,7 @@ npm run cap:sync
 
 `cap:sync` copies the site into the app, refreshes the Swift packages (including Firebase Analytics with the no-IDFA trait), and re-applies the Info.plist keys. This project uses Swift Package Manager. There is no Podfile and no `pod install`.
 
-6. Open `ios/App/App.xcodeproj`. The plist should already be in the App target's Copy Bundle Resources. Archive as 1.1 (3).
+6. Open `ios/App/App.xcodeproj`. The plist should already be in the App target's Copy Bundle Resources. Archive as 1.1 (4).
 
 Until the plist is in the bundle, the plugin logs that Firebase is not configured and analytics calls do nothing. The rest of the app still runs. A plist from a different Firebase project is rejected by `npm run ios:configure`.
 

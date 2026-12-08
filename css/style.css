@@ -418,6 +418,7 @@ a {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+  scroll-margin-top: 12px;
 }
 
 .details-code h3 {
@@ -509,6 +510,11 @@ a {
   font-weight: 600;
 }
 
+.badge-code {
+  background: #efe6f6;
+  color: var(--purple);
+}
+
 .card-actions {
   display: flex;
   flex-wrap: wrap;
@@ -528,12 +534,16 @@ a {
   position: relative;
   height: 220px;
   scroll-margin-top: var(--header-h);
+  /* Leaflet zoom controls use z-index 1000. Keep that stack inside the map
+     so it stays under the sticky header and under dialogs. */
+  isolation: isolate;
 }
 
 #map {
   width: 100%;
   height: 100%;
   background: #d9e4e6;
+  isolation: isolate;
 }
 
 .leaflet-left {
