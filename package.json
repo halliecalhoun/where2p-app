@@ -10,6 +10,7 @@
     "cap:open": "cap open ios",
     "ios": "npm run cap:sync && cap open ios",
     "test:hours": "node --test test/hours.test.mjs",
+    "test:codes": "node --test test/codes.test.mjs",
     "test:rules": "firebase emulators:exec --only database --project demo-where2p \"node --test test/database.rules.test.mjs\""
   },
   "dependencies": {

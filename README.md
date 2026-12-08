@@ -46,7 +46,9 @@ The app reads one path per restroom, `refuge-<id>` (`reviewPath` in `js/app.js`)
 
 The rules allow a public read of those `refuge-*` paths and a write only when it creates a new review with those fields (`!data.exists()`). There is no timestamp and no restroom id on the review record. The restroom id is the path key. Clients cannot update or delete a review, and they cannot add fields.
 
-Reports live at `reports/<id>`. A report is create-only, with `restroomId` (the `refuge-…` key), `reviewId`, `createdAt` (a number), and an optional `reason` of at most 200 characters. Nothing under `reports` is publicly readable. Clients cannot update or delete a report. Republish `database.rules.json` in the Firebase console after that file changes. Admin access in the console can still read reports and remove a review.
+Reports live at `reports/<id>`. A report is create-only, with `restroomId` (the `refuge-…` key), `reviewId`, `createdAt` (a number), and an optional `reason` of at most 200 characters. A door-code report uses the same path with `reviewId` set to `door-code`. Nothing under `reports` is publicly readable. Clients cannot update or delete a report. Republish `database.rules.json` in the Firebase console after that file changes. Admin access in the console can still read reports and remove a review or a code.
+
+Door codes live at `codes/refuge-<id>`, one record per restroom, separate from the review list so loading reviews does not download codes. The record is `text` (1–60 characters, letters, numbers, spaces, and `#*+,:'-`), `name` (1–80), `updatedAt`, `works`, `fails`, `lastWorkAt`, and `lastFailAt`. A new code starts at zero votes. Replacing it requires a newer `updatedAt` and resets the counters. A vote may only add 1 to `works` or `fails`. The parent `codes` path is not readable. `npm run test:codes` checks the text rules and the stale-code logic. `npm run test:rules` checks the database rules, including codes.
 
 Publish `database.rules.json` in either of these ways:
 

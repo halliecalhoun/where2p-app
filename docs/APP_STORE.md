@@ -161,11 +161,12 @@ Answer **None** for violence, sexual content, profanity, substances, horror, gam
 
 Answer **Yes** to user-generated content. Reviews are public text with a display name. There is no account. The app meets [guideline 1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content) as follows:
 
-- **Report.** Every review has a Report control. Tapping it asks for confirmation and an optional reason (200 characters or fewer). Confirming hides that review on the device (local storage) and writes a create-only record at `reports/<id>` in Firebase with `restroomId`, `reviewId`, `createdAt`, and the optional `reason`. Clients cannot read, edit, or delete reports.
-- **Block.** Block reviewer hides every review with that display name on the device. The match ignores letter case. Reset hidden reviews, in the footer, clears reported reviews and blocked names on that device.
+- **Report.** Every review has a Report control. Tapping it asks for confirmation and an optional reason (200 characters or fewer). Confirming hides that review on the device (local storage) and writes a create-only record at `reports/<id>` in Firebase with `restroomId`, `reviewId`, `createdAt`, and the optional `reason`. A door code has the same Report control. That report uses `reviewId` `door-code`. Clients cannot read, edit, or delete reports.
+- **Block.** Block reviewer hides every review with that display name on the device, and every door code saved under that name. The match ignores letter case. Reset hidden reviews and codes, in the footer, clears reported reviews, reported codes, and blocked names on that device.
+- **Door codes.** One short code or note per restroom (60 characters, no links), with Still works and Didn't work. A device can vote once per code version. Recent failures with no newer confirmation are marked stale.
 - **Contact and removal.** The review form says reviews must be respectful and that objectionable content will be removed. The contact is hallieacalhoun@gmail.com, also on the privacy page. Read reports in the Firebase console (admin access bypasses the client rules) and delete the review there.
 
-Republish `database.rules.json` in the Firebase console for `where2p-e3170` after this change is merged, before you submit. Until those rules are live, Report still hides the review on the device, but the report write is rejected.
+Republish `database.rules.json` in the Firebase console for `where2p-e3170` after this change is merged, before you submit the iOS build. Until those rules are live, saving a door code is rejected, and Report still hides the review or code on the device, but the report write is rejected.
 
 ### Review notes
 
@@ -182,7 +183,7 @@ Filters: Accessible, Gender-neutral, Changing table, and Open now. They apply to
 
 Analytics (iOS only): Firebase Analytics on project where2p-e3170. No IDFA and no App Tracking Transparency prompt. Events: search (typed address or current location), restroom_view, get_directions, filter_toggle (filter name), plus the SDK's screen and session events. The website does not send analytics. GoogleService-Info.plist has to be in the app before this build; see the analytics section below.
 
-Reviews are user-generated (name, rating, and text in Firebase Realtime Database, project where2p-e3170). Every review has Report and Block reviewer. Report asks you to confirm, then hides that review on the device and sends a create-only report we read in the Firebase console. Block reviewer hides that display name on the device, ignoring letter case. Reset hidden reviews is in the footer. The review form says reviews must be respectful and that objectionable content will be removed. Contact: hallieacalhoun@gmail.com.
+Reviews are user-generated (name, rating, and text in Firebase Realtime Database, project where2p-e3170). Every review has Report and Block reviewer. A door code or short note can be saved on a restroom, with Still works and Didn't work. Report on a code hides it on the device and sends a create-only report with review id door-code. Block name hides that display name's reviews and door codes on the device, ignoring letter case. Reset hidden reviews and codes is in the footer. The forms say content must be respectful and that objectionable content will be removed. Contact: hallieacalhoun@gmail.com.
 
 Footer links open in Safari View. Airplane mode shows an offline message. Search, the map, and reviews need a connection.
 ```
@@ -256,6 +257,9 @@ Events, all from the iOS app:
 | `restroom_view` | Details open | `restroom_id` |
 | `get_directions` | Directions | `restroom_id` |
 | `filter_toggle` | A filter chip | `filter_name`, `enabled` (`true` or `false`) |
+| `code_view` | A door code is shown | `restroom_id`. The code text is not sent. |
+| `code_submit` | A door code is saved | `restroom_id`. The code text is not sent. |
+| `code_vote` | Still works or Didn't work | `restroom_id`, `vote` (`works` or `didnt_work`). The code text is not sent. |
 | `screen_view` | Home, details, reviews, add review | screen name, via `setCurrentScreen` |
 | `session_start` and `first_open` | Automatic, from the native SDK once the plist is present | none we set |
 
@@ -273,5 +277,5 @@ The Pages site does not use this command. Pushing `master` is still how the webs
 
 - Public OpenStreetMap tiles are what the site already uses. The tile servers are not meant for a large production app. Fine for a first build. If traffic grows, point Leaflet at a tile host that allows it.
 - Opening hours depend on a public Overpass server and on someone having tagged `opening_hours` near that listing. One query is sent per search. If the servers are busy, listings say Hours unknown. Open now still shows those.
-- Review and report access is `database.rules.json` on the `where2p-e3170` Realtime Database (us-central1). Publishing those rules is a Firebase console or CLI step, not an Xcode one. See the README. After this file changes on `master`, republish it in the Firebase console (Realtime Database → Rules → Publish) or with `npx firebase-tools deploy --only database` before you submit the build. Report writes fail until that publish. Hiding a review on the device does not. The database is empty until the rules are published and someone leaves a review.
+- Review, report, and door-code access is `database.rules.json` on the `where2p-e3170` Realtime Database (us-central1). Publishing those rules is a Firebase console or CLI step, not an Xcode one. See the README. After this file changes on `master`, republish it in the Firebase console (Realtime Database → Rules → Publish) or with `npx firebase-tools deploy --only database` before you submit the build. Report writes and door-code saves fail until that publish. Hiding a review or code on the device does not.
 - `NSLocationAlwaysAndWhenInUseUsageDescription` is present because `@capacitor/geolocation` 8 says the underlying iOS library requires the key. Do not add the location background mode.

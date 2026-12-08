@@ -90,7 +90,7 @@
       Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.
       <a href="privacy.html">Privacy</a>
     </p>
-    <p><button class="text-button footer-reset" type="button" id="reset-hidden">Reset hidden reviews</button></p>
+    <p><button class="text-button footer-reset" type="button" id="reset-hidden">Reset hidden reviews and codes</button></p>
   </footer>
 
   <div id="details-modal" class="modal" hidden>
@@ -100,6 +100,27 @@
         <button class="close" type="button" data-close="details-modal" aria-label="Close">&times;</button>
       </div>
       <div id="details-body"></div>
+      <section class="details-code" id="details-code" aria-labelledby="code-heading">
+        <h3 id="code-heading">Door code</h3>
+        <div id="code-current"></div>
+        <form id="code-form" novalidate>
+          <p class="form-note">A keypad code, or a short note such as ask staff or printed on the receipt. No links. Objectionable codes will be removed. To report one, email <a href="mailto:hallieacalhoun@gmail.com">hallieacalhoun@gmail.com</a>.</p>
+          <div class="code-presets">
+            <button class="chip" type="button" data-code-preset="Ask staff">Ask staff</button>
+            <button class="chip" type="button" data-code-preset="On the receipt">On the receipt</button>
+          </div>
+          <div class="field">
+            <label for="code-text">Code or note</label>
+            <input id="code-text" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" required>
+          </div>
+          <div class="field">
+            <label for="code-name">Name</label>
+            <input id="code-name" type="text" maxlength="80" autocomplete="nickname" required>
+          </div>
+          <p id="code-error" class="form-error" role="alert"></p>
+          <button class="button" type="submit">Save code</button>
+        </form>
+      </section>
     </div>
   </div>
 
@@ -158,6 +179,7 @@
   <script src="js/vendor/opening_hours.js"></script>
   <script src="js/vendor/tz-lookup.js"></script>
   <script src="js/hours.js"></script>
+  <script src="js/codes.js"></script>
   <script src="js/config.js"></script>
   <script src="js/native.js"></script>
   <script src="js/app.js"></script>

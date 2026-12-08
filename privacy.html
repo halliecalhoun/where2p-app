@@ -49,7 +49,10 @@
       If you leave a review, the name you type, the rating, and the review text are saved in Google Firebase Realtime Database, in the <code>where2p-e3170</code> project (us-central1). Reviews are stored so other people using Where2P can read them. They are public. Don't put anything in a review that you don't want other people to see. Where2P does not ask for an email address or a password.
     </p>
     <p>
-      Reviews must be respectful, and objectionable content will be removed. You can report a review from the review list. Reporting hides that review on your device and sends the restroom id, the review id, an optional reason, and the time to the same Firebase database. Those reports are not public, and other people using the app cannot read them. You can block a reviewer's name on your device. “Reset hidden reviews” in the footer shows reported reviews and blocked names again. To report a review, email <a href="mailto:hallieacalhoun@gmail.com">hallieacalhoun@gmail.com</a>.
+      Reviews must be respectful, and objectionable content will be removed. You can report a review from the review list. Reporting hides that review on your device and sends the restroom id, the review id, an optional reason, and the time to the same Firebase database. Those reports are not public, and other people using the app cannot read them. You can block a reviewer's name on your device. “Reset hidden reviews and codes” in the footer shows reported reviews, reported codes, and blocked names again. To report a review, email <a href="mailto:hallieacalhoun@gmail.com">hallieacalhoun@gmail.com</a>.
+    </p>
+    <p>
+      A restroom can also have one short door code or note, such as a keypad code, “ask staff,” or “on the receipt.” It is stored in the same Firebase project, with the name of the person who saved it, when it was saved, and how many people said it still works or did not. The code text is not sent to analytics. You can report a code or block that person's name. Reporting hides it on your device and sends the same kind of report as a review, with the review id set to <code>door-code</code>. A blocked name hides that person's reviews and door codes on your device.
     </p>
 
     <h2>Hours</h2>

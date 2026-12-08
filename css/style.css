@@ -414,6 +414,69 @@ a {
   font-size: 0.8rem;
 }
 
+.details-code {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.details-code h3 {
+  margin: 8px 0;
+  font-size: 1.05rem;
+}
+
+.code-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.code-card {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.code-card.is-stale {
+  border-color: #e2b4b4;
+  background: #fff6f6;
+}
+
+.code-value {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.code-meta,
+.code-hidden,
+.code-stale {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.code-stale {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.code-votes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.code-votes .button,
+.code-votes .button-secondary {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
 .details-actions {
   display: flex;
   flex-wrap: wrap;

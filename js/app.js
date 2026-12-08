@@ -6,6 +6,10 @@
   var STORAGE_KEY = "where2p:last-query";
   var HIDDEN_REVIEWS_KEY = "where2p:hidden-reviews";
   var BLOCKED_NAMES_KEY = "where2p:blocked-names";
+  var HIDDEN_CODES_KEY = "where2p:hidden-codes";
+  var CODE_VOTES_KEY = "where2p:code-votes";
+  var CODE_SUBMITS_KEY = "where2p:code-submits";
+  var AUTHOR_NAME_KEY = "where2p:author-name";
 
   var map = null;
   var restroomLayer = null;
@@ -20,6 +24,9 @@
   var loadedReviews = { restroomId: "", entries: [] };
   var hiddenReviewIds = readJsonList(HIDDEN_REVIEWS_KEY);
   var blockedNames = readJsonList(BLOCKED_NAMES_KEY);
+  var hiddenCodeKeys = readJsonList(HIDDEN_CODES_KEY);
+  var currentCode = null;
+  var codeViewedKey = "";
   var lastFocus = null;
   var online = navigator.onLine !== false;
   var currentPlaces = [];
@@ -212,6 +219,7 @@
       });
     }
     loadFilters();
+    bindDoorCode();
 
     document.getElementById("review-form").addEventListener("submit", submitReview);
     document.getElementById("reviews-list").addEventListener("click", onReviewClick);
@@ -1049,7 +1057,8 @@
     }
     rememberBlocked(name);
     renderLoadedReviews(true);
-    var message = "Reviews from " + (clean(name) || "that reviewer") + " are hidden on this device.";
+    var message = "Reviews and door codes from " + (clean(name) || "that person") + " are hidden on this device.";
+    renderDoorCode();
     setReviewsStatus(message);
     setStatus(message);
   }
@@ -1068,7 +1077,7 @@
     });
     if (!shown) {
       list.appendChild(paragraph("empty", loadedReviews.entries.length
-        ? "No reviews to show. Reset hidden reviews in the footer to see them again."
+        ? "No reviews to show. Reset hidden reviews and codes in the footer to see them again."
         : "No reviews yet. Be the first to add one."));
     }
     if (moveFocus) {
@@ -1087,7 +1096,7 @@
     return null;
   }
 
-  function writeReport(restroomId, reviewId, reason) {
+  function writeReport(restroomId, reviewId, reason, notices) {
     var record = {
       restroomId: reviewPath(restroomId),
       reviewId: String(reviewId),
@@ -1096,19 +1105,28 @@
     if (reason) {
       record.reason = reason;
     }
-    var hidden = "Review hidden on this device. The report could not be sent.";
+    var hidden = notices && notices.hidden
+      ? notices.hidden
+      : "Review hidden on this device. The report could not be sent.";
+    var sent = notices && notices.sent
+      ? notices.sent
+      : "Review reported and hidden on this device.";
+    function show(message) {
+      if (notices && notices.show) {
+        notices.show(message);
+        return;
+      }
+      setReviewsStatus(message);
+      setStatus(message);
+    }
     if (!database || !isOnline()) {
-      setReviewsStatus(hidden);
-      setStatus(hidden);
+      show(hidden);
       return;
     }
     database.ref("reports").push(record).then(function () {
-      var sent = "Review reported and hidden on this device.";
-      setReviewsStatus(sent);
-      setStatus(sent);
+      show(sent);
     }).catch(function () {
-      setReviewsStatus(hidden);
-      setStatus(hidden);
+      show(hidden);
     });
   }
 
@@ -1149,18 +1167,21 @@
   function resetHiddenReviews() {
     hiddenReviewIds = [];
     blockedNames = [];
+    hiddenCodeKeys = [];
     try {
       localStorage.removeItem(HIDDEN_REVIEWS_KEY);
       localStorage.removeItem(BLOCKED_NAMES_KEY);
+      localStorage.removeItem(HIDDEN_CODES_KEY);
     } catch (error) {
       // The in-memory lists are already clear for this page view.
     }
-    setStatus("Hidden reviews are visible again.");
+    setStatus("Hidden reviews and door codes are visible again.");
     setReviewsStatus("");
     var modal = document.getElementById("reviews-modal");
     if (modal && !modal.hidden && loadedReviews.restroomId) {
       renderLoadedReviews(false);
     }
+    renderDoorCode();
   }
 
   function readJsonList(key) {
@@ -1379,6 +1400,7 @@
     if (already) {
       return;
     }
+    loadDoorCode(detailsId);
     highlight(detailsId);
     openModal("details-modal");
     track("restroom_view", { restroom_id: detailsId });
@@ -1647,6 +1669,420 @@
     var node = document.getElementById("hours-note");
     if (node) {
       node.textContent = message || "";
+    }
+  }
+
+  function bindDoorCode() {
+    var form = document.getElementById("code-form");
+    var nameInput = document.getElementById("code-name");
+    if (nameInput && !nameInput.value) {
+      nameInput.value = rememberedAuthor();
+    }
+    if (form) {
+      form.addEventListener("submit", submitDoorCode);
+      form.addEventListener("click", function (event) {
+        var preset = event.target.closest("[data-code-preset]");
+        if (!preset) {
+          return;
+        }
+        var input = document.getElementById("code-text");
+        input.value = preset.getAttribute("data-code-preset");
+        input.focus();
+      });
+    }
+    var current = document.getElementById("code-current");
+    if (current) {
+      current.addEventListener("click", onCodeClick);
+      current.addEventListener("submit", onCodeReportSubmit);
+    }
+  }
+
+  function rememberedAuthor() {
+    try {
+      return localStorage.getItem(AUTHOR_NAME_KEY) || "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function codePath(id) {
+    return "codes/" + reviewPath(id);
+  }
+
+  function loadDoorCode(id) {
+    currentCode = { restroomId: String(id), data: null, status: "loading" };
+    codeViewedKey = "";
+    setCodeError("");
+    renderDoorCode();
+    if (!database) {
+      currentCode.status = "unavailable";
+      renderDoorCode();
+      return;
+    }
+    var requested = String(id);
+    database.ref(codePath(id)).once("value").then(function (snapshot) {
+      if (!currentCode || currentCode.restroomId !== requested) {
+        return;
+      }
+      currentCode.data = snapshot.exists() ? snapshot.val() : null;
+      currentCode.status = "ready";
+      renderDoorCode();
+    }).catch(function () {
+      if (!currentCode || currentCode.restroomId !== requested) {
+        return;
+      }
+      currentCode.status = "unavailable";
+      renderDoorCode();
+    });
+  }
+
+  function renderDoorCode() {
+    var box = document.getElementById("code-current");
+    if (!box) {
+      return;
+    }
+    box.replaceChildren();
+    if (!currentCode) {
+      return;
+    }
+    var codes = window.Where2PCodes;
+    if (currentCode.status === "loading") {
+      box.appendChild(paragraph("code-meta", "Loading code…"));
+      return;
+    }
+    if (currentCode.status === "unavailable") {
+      box.appendChild(paragraph("code-meta", isOnline()
+        ? "Codes are unavailable right now."
+        : "You're offline, so the door code can't load."));
+      return;
+    }
+    var data = currentCode.data;
+    if (!data || !data.text) {
+      box.appendChild(paragraph("code-meta", "No code yet."));
+      return;
+    }
+    if (doorCodeHidden(currentCode.restroomId, data)) {
+      box.appendChild(paragraph("code-hidden", "This code is hidden on this device."));
+      return;
+    }
+    var viewKey = codes.hiddenKey(reviewPath(currentCode.restroomId), data.updatedAt);
+    if (codeViewedKey !== viewKey) {
+      codeViewedKey = viewKey;
+      track("code_view", { restroom_id: currentCode.restroomId });
+    }
+    var card = document.createElement("div");
+    card.className = "code-card";
+    if (codes.isStale(data, Date.now())) {
+      card.classList.add("is-stale");
+    }
+    var value = document.createElement("p");
+    value.className = "code-value";
+    value.textContent = data.text;
+    card.appendChild(value);
+    var when = codes.relativeTime(data.updatedAt, Date.now());
+    var meta = document.createElement("p");
+    meta.className = "code-meta";
+    meta.textContent = "Updated " + (when || "recently") + (data.name ? " by " + data.name : "") + ".";
+    card.appendChild(meta);
+    if (card.classList.contains("is-stale")) {
+      card.appendChild(paragraph("code-stale", "People say this didn't work recently."));
+    }
+    var votes = document.createElement("div");
+    votes.className = "code-votes";
+    var works = actionButton("code-works", "Still works (" + countLabel(data.works) + ")");
+    var fails = actionButton("code-fails", "Didn't work (" + countLabel(data.fails) + ")");
+    works.className = "button";
+    fails.className = "button button-secondary";
+    var prior = localCodeVote(currentCode.restroomId, data.updatedAt);
+    if (prior) {
+      works.disabled = true;
+      fails.disabled = true;
+    }
+    votes.appendChild(works);
+    votes.appendChild(fails);
+    card.appendChild(votes);
+    if (prior) {
+      card.appendChild(paragraph("code-meta", prior === "works"
+        ? "You said this still works."
+        : "You said this didn't work."));
+    }
+    var actions = document.createElement("div");
+    actions.className = "card-actions";
+    actions.id = "code-actions";
+    var report = actionButton("code-report", "Report");
+    report.setAttribute("aria-label", "Report this door code");
+    actions.appendChild(report);
+    if (data.name) {
+      var block = actionButton("code-block", "Block name");
+      block.setAttribute("aria-label", "Block " + data.name);
+      actions.appendChild(block);
+    }
+    card.appendChild(actions);
+    box.appendChild(card);
+  }
+
+  function countLabel(value) {
+    var count = Number(value);
+    return isFinite(count) && count > 0 ? String(count) : "0";
+  }
+
+  function doorCodeHidden(restroomId, data) {
+    if (!data) {
+      return false;
+    }
+    var key = window.Where2PCodes.hiddenKey(reviewPath(restroomId), data.updatedAt);
+    if (hiddenCodeKeys.indexOf(key) !== -1) {
+      return true;
+    }
+    var normalized = normalizeName(data.name);
+    return !!normalized && blockedNames.indexOf(normalized) !== -1;
+  }
+
+  function submitDoorCode(event) {
+    event.preventDefault();
+    var codes = window.Where2PCodes;
+    var error = document.getElementById("code-error");
+    var textProblem = codes.textError(document.getElementById("code-text").value);
+    var nameProblem = codes.nameError(document.getElementById("code-name").value);
+    if (textProblem || nameProblem) {
+      error.textContent = textProblem || nameProblem;
+      return;
+    }
+    if (!detailsId) {
+      return;
+    }
+    if (!isOnline()) {
+      error.textContent = "You're offline. Reconnect, then try saving that code again.";
+      return;
+    }
+    if (!database) {
+      error.textContent = "Codes can't be saved right now.";
+      return;
+    }
+    var submits = readJsonObject(CODE_SUBMITS_KEY);
+    var pathKey = reviewPath(detailsId);
+    if (Date.now() - (Number(submits[pathKey]) || 0) < codes.SUBMIT_WAIT_MS) {
+      error.textContent = "Wait a moment before saving another code here.";
+      return;
+    }
+    var record = codes.newCode(
+      document.getElementById("code-text").value,
+      document.getElementById("code-name").value,
+      Date.now()
+    );
+    var button = event.target.querySelector("button[type='submit']");
+    button.disabled = true;
+    var requested = detailsId;
+    database.ref(codePath(requested)).set(record).then(function () {
+      submits[pathKey] = Date.now();
+      writeJsonObject(CODE_SUBMITS_KEY, submits);
+      try {
+        localStorage.setItem(AUTHOR_NAME_KEY, record.name);
+      } catch (storageError) {
+        // The name still went out with this code.
+      }
+      document.getElementById("code-text").value = "";
+      error.textContent = "";
+      if (currentCode && currentCode.restroomId === requested) {
+        currentCode.data = record;
+        currentCode.status = "ready";
+        codeViewedKey = "";
+        renderDoorCode();
+      }
+      track("code_submit", { restroom_id: requested });
+      setStatus("Door code saved.");
+    }).catch(function () {
+      error.textContent = "Couldn't save that code. Try again.";
+    }).then(function () {
+      button.disabled = false;
+    });
+  }
+
+  function onCodeClick(event) {
+    var button = event.target.closest("[data-action]");
+    if (!button || !currentCode || !currentCode.data) {
+      return;
+    }
+    var action = button.getAttribute("data-action");
+    if (action === "code-works") {
+      voteDoorCode("works");
+    } else if (action === "code-fails") {
+      voteDoorCode("didnt_work");
+    } else if (action === "code-report") {
+      showCodeReport();
+    } else if (action === "code-block") {
+      showCodeBlock();
+    } else if (action === "code-cancel") {
+      renderDoorCode();
+    } else if (action === "code-confirm-block") {
+      blockCodeAuthor(currentCode.data.name);
+    }
+  }
+
+  function onCodeReportSubmit(event) {
+    var form = event.target;
+    if (!form || form.getAttribute("data-action") !== "code-confirm-report") {
+      return;
+    }
+    event.preventDefault();
+    if (!currentCode || !currentCode.data) {
+      return;
+    }
+    var input = form.querySelector("input[name='reason']");
+    var reason = input ? input.value.trim().slice(0, 200) : "";
+    var data = currentCode.data;
+    var key = window.Where2PCodes.hiddenKey(reviewPath(currentCode.restroomId), data.updatedAt);
+    if (hiddenCodeKeys.indexOf(key) === -1) {
+      hiddenCodeKeys.push(key);
+      writeJsonList(HIDDEN_CODES_KEY, hiddenCodeKeys);
+    }
+    renderDoorCode();
+    setCodeError("");
+    writeReport(currentCode.restroomId, window.Where2PCodes.REPORT_ID, reason, {
+      hidden: "Code hidden on this device. The report could not be sent.",
+      sent: "Code reported and hidden on this device.",
+      show: function (message) {
+        setCodeError("");
+        setStatus(message);
+      }
+    });
+  }
+
+  function showCodeReport() {
+    var actions = document.getElementById("code-actions");
+    if (!actions) {
+      return;
+    }
+    actions.replaceChildren();
+    var form = document.createElement("form");
+    form.className = "report-confirm";
+    form.setAttribute("data-action", "code-confirm-report");
+    var lead = document.createElement("p");
+    lead.textContent = "Report this code? It will be hidden on this device.";
+    var label = document.createElement("label");
+    label.textContent = "Reason (optional)";
+    var input = document.createElement("input");
+    input.type = "text";
+    input.name = "reason";
+    input.maxLength = 200;
+    input.autocomplete = "off";
+    label.appendChild(input);
+    var row = document.createElement("div");
+    row.className = "review-actions";
+    var submit = document.createElement("button");
+    submit.type = "submit";
+    submit.className = "text-button";
+    submit.textContent = "Report";
+    row.appendChild(submit);
+    row.appendChild(actionButton("code-cancel", "Cancel"));
+    form.appendChild(lead);
+    form.appendChild(label);
+    form.appendChild(row);
+    actions.appendChild(form);
+    input.focus();
+  }
+
+  function showCodeBlock() {
+    var actions = document.getElementById("code-actions");
+    if (!actions || !currentCode || !currentCode.data) {
+      return;
+    }
+    var name = currentCode.data.name || "this person";
+    actions.replaceChildren();
+    var box = document.createElement("div");
+    box.className = "report-confirm";
+    var lead = document.createElement("p");
+    lead.textContent = "Block " + name + "? Their reviews and door codes will be hidden on this device.";
+    var row = document.createElement("div");
+    row.className = "review-actions";
+    row.appendChild(actionButton("code-confirm-block", "Block name"));
+    row.appendChild(actionButton("code-cancel", "Cancel"));
+    box.appendChild(lead);
+    box.appendChild(row);
+    actions.appendChild(box);
+    row.querySelector("button").focus();
+  }
+
+  function blockCodeAuthor(name) {
+    rememberBlocked(name);
+    renderDoorCode();
+    var message = "Reviews and door codes from " + (clean(name) || "that person") + " are hidden on this device.";
+    setStatus(message);
+  }
+
+  function voteDoorCode(vote) {
+    var codes = window.Where2PCodes;
+    if (!database || !currentCode || !currentCode.data || !detailsId) {
+      return;
+    }
+    if (localCodeVote(detailsId, currentCode.data.updatedAt)) {
+      setCodeError("You already voted on this code from this device.");
+      return;
+    }
+    if (!isOnline()) {
+      setCodeError("You're offline. Reconnect, then try that vote again.");
+      return;
+    }
+    var expectedAt = currentCode.data.updatedAt;
+    var requested = detailsId;
+    var next = codes.votedCode(currentCode.data, vote, Date.now());
+    database.ref(codePath(requested)).set(next).then(function () {
+      if (!currentCode || currentCode.restroomId !== requested) {
+        return;
+      }
+      rememberCodeVote(requested, expectedAt, vote);
+      currentCode.data = next;
+      currentCode.status = "ready";
+      renderDoorCode();
+      setCodeError("");
+      track("code_vote", {
+        restroom_id: requested,
+        vote: vote
+      });
+    }).catch(function () {
+      setCodeError("Couldn't save that vote. The code may have changed.");
+      loadDoorCode(requested);
+    });
+  }
+
+  function localCodeVote(restroomId, updatedAt) {
+    var entry = readJsonObject(CODE_VOTES_KEY)[reviewPath(restroomId)];
+    if (!entry || Number(entry.updatedAt) !== Number(updatedAt)) {
+      return "";
+    }
+    return entry.vote === "works" || entry.vote === "didnt_work" ? entry.vote : "";
+  }
+
+  function rememberCodeVote(restroomId, updatedAt, vote) {
+    var all = readJsonObject(CODE_VOTES_KEY);
+    all[reviewPath(restroomId)] = { updatedAt: updatedAt, vote: vote };
+    writeJsonObject(CODE_VOTES_KEY, all);
+  }
+
+  function setCodeError(message) {
+    var node = document.getElementById("code-error");
+    if (node) {
+      node.textContent = message || "";
+    }
+  }
+
+  function readJsonObject(key) {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(key) || "{}");
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return {};
+      }
+      return parsed;
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function writeJsonObject(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (error) {
+      // The in-memory vote still applies for this page view.
     }
   }
 
