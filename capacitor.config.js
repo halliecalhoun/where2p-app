@@ -25,6 +25,24 @@ const config = {
     // Do not set limitsNavigationsToAppBoundDomains. Leaving it false lets the
     // map tiles, Photon, Refuge Restrooms, and Firebase load.
   },
+  // AnalyticsWithoutAdIdSupport links FirebaseAnalyticsCore instead of the
+  // IDFA-enabled FirebaseAnalytics product. Do not add an App Tracking
+  // Transparency prompt. symlink avoids a Swift package identity clash.
+  experimental: {
+    ios: {
+      spm: {
+        swiftToolsVersion: "6.1",
+        packageTraits: {
+          "@capacitor-firebase/analytics": ["AnalyticsWithoutAdIdSupport"],
+        },
+        packageOptions: {
+          "@capacitor-firebase/analytics": {
+            symlink: true,
+          },
+        },
+      },
+    },
+  },
   plugins: {
     SplashScreen: {
       launchShowDuration: 800,

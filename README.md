@@ -1,6 +1,6 @@
 # Where2P
 
-Where2P helps you find a public restroom while you are out. Search for a city or address, or use your current location. Matching places show up in a list and on a map, including accessible, all-gender, and changing-table details when the listing has them. You can read reviews and leave your own.
+Where2P helps you find a public restroom while you are out. Search for a city or address, or use your current location. Matching places show up in a list and on a map. Filters narrow that list and the map to accessible, gender-neutral, and changing-table listings. Open now does the same, using OpenStreetMap hours when a listing can be matched. You can read reviews and leave your own.
 
 ![Where2P listing restrooms near Austin, with the same places marked on a map](images/screenshot.png)
 
@@ -25,6 +25,8 @@ Open [http://localhost:8080](http://localhost:8080). Search works right away. "U
 - [Refuge Restrooms](https://www.refugerestrooms.org/) for the restroom listings
 - [Photon](https://photon.komoot.io/) to turn a city or address into coordinates
 - [Firebase Realtime Database](https://firebase.google.com/docs/database) for reviews
+- [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) for opening hours, parsed with [opening_hours](https://github.com/opening-hours/opening_hours.js)
+- Firebase Analytics on iOS only, through `@capacitor-firebase/analytics`. The website does not send analytics events.
 
 Listings are community-submitted, so names and notes vary in quality. Refuge Restrooms and OpenStreetMap both need to be credited, which the page already does.
 
@@ -58,6 +60,18 @@ npx firebase-tools deploy --only database
 `firebase.json` points the CLI at `database.rules.json`. `.firebaserc` sets the default project to `where2p-e3170`.
 
 `npm run test:rules` starts the Realtime Database emulator and checks that a valid review write succeeds and that an overwrite, a delete, and an extra field are rejected. It also checks that a report can be created and cannot be read, updated, or deleted.
+
+`npm run test:hours` checks the hours matcher, the Open now rules, and the vendored opening-hours scripts.
+
+### Hours
+
+Refuge listings do not include hours. After each search, Where2P sends one Overpass query for `opening_hours` within 160 meters of each name, and for toilets within 50 meters. The query goes to the free continental extract at ovp.dresel.systems that covers the search point. A listing is matched by name and distance. The details view shows the schedule or "Hours unknown."
+
+Open now hides places that are known to be closed and keeps places whose hours are unknown, labeled "Hours unknown." OSM is missing hours for a lot of these listings, and hiding them would often empty the list. "Hide unknown hours" appears while Open now is on if you only want places confirmed open. The clock is the restroom's time zone, not the phone's.
+
+### iOS analytics
+
+The iOS app logs `search` (`method` `address` or `current_location`), `restroom_view`, `get_directions`, and `filter_toggle` (`filter_name`), plus Firebase screen and session events. It uses project `where2p-e3170` only. There is no advertising identifier and no App Tracking Transparency prompt. The website build does not call analytics. Setup for the iOS config file is in [docs/APP_STORE.md](docs/APP_STORE.md).
 
 Nothing else needs to be filled in before the site works. The old Google Maps key no longer returns results because billing is not enabled on that Cloud project. The Yelp API cannot be called from a GitHub Pages site, and the token that used to be hardcoded in `js/app.js` was still accepted by Yelp, so it should be revoked in the [Yelp developer dashboard](https://www.yelp.com/developers/v3/manage_app).
 

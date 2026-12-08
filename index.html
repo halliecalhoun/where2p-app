@@ -47,6 +47,14 @@
       </div>
     </form>
     <p id="status" class="status" role="status"></p>
+    <div class="filters" role="group" aria-label="Filters">
+      <button class="chip chip-toggle" type="button" data-filter="accessible" aria-pressed="false">Accessible</button>
+      <button class="chip chip-toggle" type="button" data-filter="unisex" aria-pressed="false">Gender-neutral</button>
+      <button class="chip chip-toggle" type="button" data-filter="changing_table" aria-pressed="false">Changing table</button>
+      <button class="chip chip-toggle" type="button" data-filter="open_now" aria-pressed="false">Open now</button>
+      <button class="chip chip-toggle" type="button" data-filter="hide_unknown" aria-pressed="false" hidden>Hide unknown hours</button>
+    </div>
+    <p id="open-now-note" class="filter-note" hidden>Unknown hours stay visible. Many listings have no hours in OpenStreetMap.</p>
     <div class="suggestions">
       <span>Try</span>
       <button class="chip" type="button" data-query="Seattle, WA">Seattle</button>
@@ -61,6 +69,7 @@
       <div class="results-heading">
         <h2>Restrooms</h2>
         <p id="results-count" class="results-count"></p>
+        <p id="hours-note" class="hours-note" role="status"></p>
       </div>
       <div id="results-list"></div>
     </section>
@@ -77,11 +86,22 @@
   <footer class="site-footer">
     <p>
       Listings from <a href="https://www.refugerestrooms.org/">Refuge Restrooms</a>.
+      Hours from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> when a listing matches.
       Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.
       <a href="privacy.html">Privacy</a>
     </p>
     <p><button class="text-button footer-reset" type="button" id="reset-hidden">Reset hidden reviews</button></p>
   </footer>
+
+  <div id="details-modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="details-title">
+      <div class="modal-header">
+        <h2 id="details-title">Restroom</h2>
+        <button class="close" type="button" data-close="details-modal" aria-label="Close">&times;</button>
+      </div>
+      <div id="details-body"></div>
+    </div>
+  </div>
 
   <div id="review-modal" class="modal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="review-title">
@@ -134,6 +154,10 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" crossorigin="anonymous"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+  <script src="js/vendor/suncalc.js"></script>
+  <script src="js/vendor/opening_hours.js"></script>
+  <script src="js/vendor/tz-lookup.js"></script>
+  <script src="js/hours.js"></script>
   <script src="js/config.js"></script>
   <script src="js/native.js"></script>
   <script src="js/app.js"></script>

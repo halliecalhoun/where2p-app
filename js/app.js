@@ -22,6 +22,18 @@
   var blockedNames = readJsonList(BLOCKED_NAMES_KEY);
   var lastFocus = null;
   var online = navigator.onLine !== false;
+  var currentPlaces = [];
+  var currentLabel = "";
+  var originPoint = null;
+  var detailsId = "";
+  var hoursAbort = null;
+  var filters = {
+    accessible: false,
+    unisex: false,
+    changing_table: false,
+    open_now: false,
+    hide_unknown: false
+  };
 
   function init() {
     bindSkipLink();
@@ -161,19 +173,45 @@
 
     document.getElementById("results-list").addEventListener("click", function (event) {
       var card = event.target.closest(".restroom-card");
-      if (!card) {
+      if (!card || event.target.closest("a")) {
         return;
       }
+      var id = card.getAttribute("data-id");
+      var name = card.getAttribute("data-name");
       if (event.target.closest("[data-action='reviews']")) {
-        openReviews(card.getAttribute("data-id"), card.getAttribute("data-name"));
+        openReviews(id, name);
         return;
       }
       if (event.target.closest("[data-action='add']")) {
-        openAddReview(card.getAttribute("data-id"), card.getAttribute("data-name"));
+        openAddReview(id, name);
         return;
       }
-      focusPlace(card.getAttribute("data-id"));
+      if (event.target.closest("[data-action='directions']")) {
+        openDirections(id);
+        return;
+      }
+      openDetails(id);
     });
+
+    var filtersEl = document.querySelector(".filters");
+    if (filtersEl) {
+      filtersEl.addEventListener("click", onFilterClick);
+    }
+    var detailsBody = document.getElementById("details-body");
+    if (detailsBody) {
+      detailsBody.addEventListener("click", onDetailsClick);
+    }
+    var mapEl = document.getElementById("map");
+    if (mapEl) {
+      mapEl.addEventListener("click", function (event) {
+        var button = event.target.closest("[data-popup-details]");
+        if (!button) {
+          return;
+        }
+        openDetails(button.getAttribute("data-popup-details"));
+      });
+    }
+    loadFilters();
 
     document.getElementById("review-form").addEventListener("submit", submitReview);
     document.getElementById("reviews-list").addEventListener("click", onReviewClick);
@@ -198,6 +236,7 @@
       if (event.key === "Escape") {
         closeModal("review-modal");
         closeModal("reviews-modal");
+        closeModal("details-modal");
       }
     });
   }
@@ -230,6 +269,7 @@
       return;
     }
 
+    track("search", { method: "current_location" });
     setStatus("Finding your location…");
     setOriginLegend("You");
 
@@ -307,6 +347,7 @@
       setStatus("You're offline. Reconnect, then try that search again.");
       return;
     }
+    track("search", { method: "address" });
     setBusy(true, id);
     setStatus("Looking up " + query + "…");
     setOriginLegend("Searched spot");
@@ -352,6 +393,8 @@
 
   function loadRestrooms(lat, lng, label, id) {
     var where = label === "you" ? "you" : label;
+    originPoint = { lat: lat, lng: lng };
+    setHoursNote("");
     setStatus("Finding restrooms near " + where + "…");
     showOrigin(lat, lng, label === "you" ? "You are here" : label);
 
@@ -375,8 +418,16 @@
         return a.distanceMiles - b.distanceMiles;
       });
 
-      renderRestrooms(dedupe(cleaned), label);
+      currentPlaces = dedupe(cleaned).map(function (place) {
+        var copy = Object.assign({}, place);
+        delete copy.openingHours;
+        copy.hoursMatchName = "";
+        return copy;
+      });
+      currentLabel = label;
+      renderRestrooms(currentPlaces, label, true);
       setBusy(false, id);
+      loadHours(currentPlaces, id);
     }).catch(function () {
       if (id !== requestId) {
         setBusy(false, id);
@@ -387,10 +438,17 @@
     });
   }
 
-  function renderRestrooms(places, label) {
+  function renderRestrooms(places, label, refit) {
     var list = document.getElementById("results-list");
     var count = document.getElementById("results-count");
     var where = label === "you" ? "you" : label;
+    var hoursApi = window.Where2PHours;
+    var shown = places.filter(function (place) {
+      if (!hoursApi) {
+        return true;
+      }
+      return hoursApi.matchesFilters(place, filters, new Date());
+    });
     list.replaceChildren();
     markerById = {};
     if (restroomLayer) {
@@ -398,21 +456,36 @@
     }
 
     if (!places.length) {
-      count.textContent = "0 restrooms near " + where;
+      count.textContent = hoursApi ? hoursApi.countText(0, 0, where) : "0 restrooms near " + where;
       setListMessage("No restrooms found near " + where + ".");
-      fitMap();
+      if (refit !== false) {
+        fitMap();
+      }
       setStatus("");
       return;
     }
 
-    var noun = places.length === 1 ? "restroom" : "restrooms";
-    count.textContent = places.length + " " + noun + " near " + where;
+    count.textContent = hoursApi
+      ? hoursApi.countText(shown.length, places.length, where)
+      : shown.length + " restrooms near " + where;
 
-    places.forEach(function (place) {
+    if (!shown.length) {
+      setListMessage(hoursApi
+        ? hoursApi.emptyMessage(where, filters)
+        : "No restrooms match these filters near " + where + ".");
+      if (refit !== false) {
+        fitMap();
+      }
+      setStatus("");
+      return;
+    }
+
+    shown.forEach(function (place) {
       var id = String(place.id);
       var name = place.name && String(place.name).trim() ? String(place.name).trim() : "Public restroom";
       var address = formatAddress(place);
       var distance = formatMiles(place.distanceMiles);
+      var hours = hoursFor(place);
       var card = document.createElement("article");
       card.className = "restroom-card";
       card.setAttribute("data-id", id);
@@ -430,6 +503,7 @@
       if (distance) {
         card.appendChild(paragraph("distance", distance + " away"));
       }
+      card.appendChild(paragraph("hours hours-" + hours.state, hours.summary));
 
       var badges = badgesFor(place);
       if (badges) {
@@ -443,6 +517,7 @@
 
       var actions = document.createElement("div");
       actions.className = "card-actions";
+      actions.appendChild(actionButton("directions", "Directions"));
       actions.appendChild(actionButton("reviews", "See reviews"));
       actions.appendChild(actionButton("add", "Add review"));
       card.appendChild(actions);
@@ -454,7 +529,7 @@
           title: name,
           keyboard: true
         });
-        marker.bindPopup(popupHtml(name, address, distance));
+        marker.bindPopup(popupHtml(id, name, address, distance, hours.summary));
         marker.on("click", function () {
           highlight(id);
         });
@@ -463,8 +538,10 @@
       }
     });
 
-    fitMap();
-    setStatus("");
+    if (refit !== false) {
+      fitMap();
+      setStatus("");
+    }
   }
 
   function showOrigin(lat, lng, title) {
@@ -534,6 +611,7 @@
     list.replaceChildren();
     list.appendChild(paragraph("empty", "Loading reviews…"));
     openModal("reviews-modal");
+    trackScreen("reviews");
 
     if (!database) {
       list.replaceChildren();
@@ -576,6 +654,7 @@
     document.getElementById("review-title").textContent = "Review " + name;
     document.getElementById("review-error").textContent = "";
     openModal("review-modal");
+    trackScreen("add_review");
   }
 
   function submitReview(event) {
@@ -642,12 +721,14 @@
     }
     modal.hidden = true;
     if (document.querySelector(".modal:not([hidden])")) {
+      updateScreen();
       return;
     }
     document.body.classList.remove("modal-open");
     if (lastFocus && typeof lastFocus.focus === "function") {
       lastFocus.focus();
     }
+    updateScreen();
   }
 
   function showDirectoryError() {
@@ -655,6 +736,8 @@
       ? "The restroom directory didn't respond. Try again in a moment."
       : "You're offline. Reconnect, then try that search again.";
     setStatus(message);
+    currentPlaces = [];
+    setHoursNote("");
     document.getElementById("results-count").textContent = "";
     setListMessage(message);
   }
@@ -1138,7 +1221,7 @@
     return item;
   }
 
-  function popupHtml(name, address, distance) {
+  function popupHtml(id, name, address, distance, hoursSummary) {
     var html = "<strong>" + escapeHtml(name) + "</strong>";
     if (address) {
       html += "<br>" + escapeHtml(address);
@@ -1146,6 +1229,11 @@
     if (distance) {
       html += "<br>" + escapeHtml(distance + " away");
     }
+    if (hoursSummary) {
+      html += "<br>" + escapeHtml(hoursSummary);
+    }
+    html += '<br><button type="button" class="text-button popup-details" data-popup-details="' +
+      escapeHtml(id) + '">Details</button>';
     return html;
   }
 
@@ -1159,6 +1247,407 @@
 
   function clean(value) {
     return value == null ? "" : String(value).trim();
+  }
+
+  function track(name, params) {
+    var native = window.Where2PNative;
+    if (!native || typeof native.logEvent !== "function") {
+      return;
+    }
+    native.logEvent(name, params || {});
+  }
+
+  function trackScreen(name) {
+    var native = window.Where2PNative;
+    if (!native || typeof native.setScreen !== "function") {
+      return;
+    }
+    native.setScreen(name);
+  }
+
+  function updateScreen() {
+    var review = document.getElementById("review-modal");
+    var reviews = document.getElementById("reviews-modal");
+    var details = document.getElementById("details-modal");
+    if (review && !review.hidden) {
+      trackScreen("add_review");
+      return;
+    }
+    if (reviews && !reviews.hidden) {
+      trackScreen("reviews");
+      return;
+    }
+    if (details && !details.hidden) {
+      trackScreen("restroom_details");
+      return;
+    }
+    trackScreen("home");
+  }
+
+  function loadFilters() {
+    try {
+      var saved = JSON.parse(sessionStorage.getItem("where2p:filters") || "{}");
+      Object.keys(filters).forEach(function (key) {
+        filters[key] = !!saved[key];
+      });
+    } catch (error) {
+      // Defaults stay off when storage is blocked.
+    }
+    document.querySelectorAll("[data-filter]").forEach(function (button) {
+      var key = button.getAttribute("data-filter");
+      var on = !!filters[key];
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    syncOpenNowNote();
+  }
+
+  function syncOpenNowNote() {
+    var hide = document.querySelector("[data-filter='hide_unknown']");
+    if (hide) {
+      hide.hidden = !filters.open_now;
+    }
+    var note = document.getElementById("open-now-note");
+    if (!note) {
+      return;
+    }
+    note.hidden = !filters.open_now;
+    note.textContent = filters.hide_unknown
+      ? "Only places confirmed open are shown."
+      : "Unknown hours stay visible. Many listings have no hours in OpenStreetMap.";
+  }
+
+  function onFilterClick(event) {
+    var button = event.target.closest("[data-filter]");
+    if (!button || button.disabled) {
+      return;
+    }
+    var key = button.getAttribute("data-filter");
+    if (!Object.prototype.hasOwnProperty.call(filters, key)) {
+      return;
+    }
+    filters[key] = !filters[key];
+    button.setAttribute("aria-pressed", filters[key] ? "true" : "false");
+    if (key === "open_now" || key === "hide_unknown") {
+      syncOpenNowNote();
+    }
+    try {
+      sessionStorage.setItem("where2p:filters", JSON.stringify(filters));
+    } catch (error) {
+      // The toggle still applies for this page view.
+    }
+    track("filter_toggle", {
+      filter_name: key,
+      enabled: filters[key] ? "true" : "false"
+    });
+    if (currentPlaces.length) {
+      renderRestrooms(currentPlaces, currentLabel, true);
+      refreshOpenDetails();
+    }
+  }
+
+  function hoursFor(place) {
+    if (!window.Where2PHours) {
+      return { state: "unknown", summary: "Hours unknown", detail: "Hours unknown." };
+    }
+    return window.Where2PHours.describe(
+      place.openingHours,
+      new Date(),
+      place.latitude,
+      place.longitude
+    );
+  }
+
+  function findPlace(id) {
+    var key = String(id);
+    for (var i = 0; i < currentPlaces.length; i += 1) {
+      if (String(currentPlaces[i].id) === key) {
+        return currentPlaces[i];
+      }
+    }
+    return null;
+  }
+
+  function openDetails(id) {
+    var place = findPlace(id);
+    if (!place) {
+      return;
+    }
+    var modal = document.getElementById("details-modal");
+    var already = detailsId === String(place.id) && modal && !modal.hidden;
+    detailsId = String(place.id);
+    renderDetails(place);
+    if (already) {
+      return;
+    }
+    highlight(detailsId);
+    openModal("details-modal");
+    track("restroom_view", { restroom_id: detailsId });
+    trackScreen("restroom_details");
+  }
+
+  function refreshOpenDetails() {
+    var modal = document.getElementById("details-modal");
+    if (!detailsId || !modal || modal.hidden) {
+      return;
+    }
+    var place = findPlace(detailsId);
+    if (place) {
+      renderDetails(place);
+    }
+  }
+
+  function renderDetails(place) {
+    var name = place.name && String(place.name).trim() ? String(place.name).trim() : "Public restroom";
+    document.getElementById("details-title").textContent = name;
+    var body = document.getElementById("details-body");
+    var hours = hoursFor(place);
+    body.replaceChildren();
+    var address = formatAddress(place);
+    var distance = formatMiles(place.distanceMiles);
+    if (address) {
+      body.appendChild(paragraph("address", address));
+    }
+    if (distance) {
+      body.appendChild(paragraph("distance", distance + " away"));
+    }
+    body.appendChild(paragraph("hours hours-" + hours.state, hours.summary));
+    if (hours.detail && hours.detail !== hours.summary) {
+      body.appendChild(paragraph("hours-detail", hours.detail));
+    }
+    if (place.hoursMatchName) {
+      body.appendChild(paragraph("hours-source", "Hours matched to " + place.hoursMatchName + " on OpenStreetMap."));
+    }
+    var badges = badgesFor(place);
+    if (badges) {
+      body.appendChild(badges);
+    }
+    var note = noteFor(place);
+    if (note) {
+      body.appendChild(note);
+    }
+    var primary = document.createElement("div");
+    primary.className = "details-actions";
+    primary.appendChild(actionButton("directions", "Get directions"));
+    primary.appendChild(actionButton("map", "Show on map"));
+    primary.querySelector("[data-action='directions']").className = "button";
+    primary.querySelector("[data-action='map']").className = "button button-secondary";
+    body.appendChild(primary);
+    var actions = document.createElement("div");
+    actions.className = "card-actions";
+    actions.appendChild(actionButton("reviews", "See reviews"));
+    actions.appendChild(actionButton("add", "Add review"));
+    body.appendChild(actions);
+  }
+
+  function onDetailsClick(event) {
+    var button = event.target.closest("[data-action]");
+    if (!button || !detailsId) {
+      return;
+    }
+    var place = findPlace(detailsId);
+    if (!place) {
+      return;
+    }
+    var action = button.getAttribute("data-action");
+    if (action === "directions") {
+      openDirections(detailsId);
+    } else if (action === "map") {
+      closeModal("details-modal");
+      focusPlace(detailsId);
+    } else if (action === "reviews") {
+      openReviews(detailsId, place.name || "Public restroom");
+    } else if (action === "add") {
+      openAddReview(detailsId, place.name || "Public restroom");
+    }
+  }
+
+  function openDirections(id) {
+    var place = findPlace(id);
+    if (!place || !isFinite(Number(place.latitude)) || !isFinite(Number(place.longitude))) {
+      return;
+    }
+    track("get_directions", { restroom_id: String(place.id) });
+    var url = directionsUrl(Number(place.latitude), Number(place.longitude));
+    var native = window.Where2PNative;
+    if (native && typeof native.openUrl === "function") {
+      native.openUrl(url);
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  function directionsUrl(lat, lng) {
+    var dest = lat.toFixed(6) + "," + lng.toFixed(6);
+    if (window.Where2PNative && window.Where2PNative.isNative) {
+      return "https://maps.apple.com/?daddr=" + encodeURIComponent(dest) + "&dirflg=w";
+    }
+    var route = ";" + dest;
+    if (originPoint && isFinite(originPoint.lat) && isFinite(originPoint.lng)) {
+      route = originPoint.lat.toFixed(6) + "," + originPoint.lng.toFixed(6) + ";" + dest;
+    }
+    return "https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot&route=" + encodeURIComponent(route);
+  }
+
+  function loadHours(places, id) {
+    var api = window.Where2PHours;
+    if (!api || !places.length) {
+      return;
+    }
+    if (hoursAbort) {
+      hoursAbort.abort();
+    }
+    var controller = new AbortController();
+    hoursAbort = controller;
+    var query = api.buildOverpassQuery(places);
+    if (!query) {
+      finishHours(places, [], id, false);
+      return;
+    }
+    var cached = readHoursCache(query);
+    if (cached) {
+      finishHours(places, cached, id, false);
+      return;
+    }
+    setHoursNote("Checking hours on OpenStreetMap…");
+    var anchor = places[0] || {};
+    fetchOverpass(api.endpointsFor(anchor.latitude, anchor.longitude), query, controller.signal).then(function (data) {
+      if (id !== requestId) {
+        return;
+      }
+      var elements = api.osmElementsFromOverpass(data);
+      writeHoursCache(query, elements);
+      finishHours(places, elements, id, false);
+    }).catch(function (error) {
+      if (error && error.name === "AbortError") {
+        return;
+      }
+      if (id !== requestId) {
+        return;
+      }
+      finishHours(places, [], id, true);
+    });
+  }
+
+  function finishHours(places, elements, id, failed) {
+    if (id !== requestId || !window.Where2PHours) {
+      return;
+    }
+    currentPlaces = window.Where2PHours.attachHours(places, elements);
+    renderRestrooms(currentPlaces, currentLabel, !!filters.open_now);
+    refreshOpenDetails();
+    setHoursNote(failed ? "Hours could not be loaded. These listings say Hours unknown." : "");
+  }
+
+  function fetchOverpass(endpoints, query, signal) {
+    function attempt(index) {
+      if (signal && signal.aborted) {
+        return Promise.reject(abortError());
+      }
+      if (index >= endpoints.length) {
+        return Promise.reject(new Error("overpass"));
+      }
+      var controller = new AbortController();
+      var timer = setTimeout(function () {
+        controller.abort();
+      }, 8000);
+      function onAbort() {
+        controller.abort();
+      }
+      if (signal) {
+        signal.addEventListener("abort", onAbort);
+      }
+      return fetch(endpoints[index], {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
+        },
+        body: "data=" + encodeURIComponent(query),
+        signal: controller.signal
+      }).then(function (response) {
+        if (!response.ok) {
+          throw new Error("status");
+        }
+        return response.json();
+      }).then(function (data) {
+        clearTimeout(timer);
+        if (signal) {
+          signal.removeEventListener("abort", onAbort);
+        }
+        if (!data || !Array.isArray(data.elements)) {
+          throw new Error("shape");
+        }
+        return data;
+      }).catch(function (error) {
+        clearTimeout(timer);
+        if (signal) {
+          signal.removeEventListener("abort", onAbort);
+        }
+        if (signal && signal.aborted) {
+          return Promise.reject(abortError());
+        }
+        return attempt(index + 1);
+      });
+    }
+    return attempt(0);
+  }
+
+  function abortError() {
+    var error = new Error("aborted");
+    error.name = "AbortError";
+    return error;
+  }
+
+  function hoursCacheKey(query) {
+    var hash = 5381;
+    for (var i = 0; i < query.length; i += 1) {
+      hash = ((hash << 5) + hash) ^ query.charCodeAt(i);
+    }
+    return (hash >>> 0).toString(36);
+  }
+
+  function readHoursCache(query) {
+    try {
+      var all = JSON.parse(sessionStorage.getItem("where2p:hours-cache") || "{}");
+      var hit = all[hoursCacheKey(query)];
+      if (!hit || !Array.isArray(hit.elements)) {
+        return null;
+      }
+      if (Date.now() - Number(hit.savedAt) > 30 * 60 * 1000) {
+        return null;
+      }
+      return hit.elements;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeHoursCache(query, elements) {
+    try {
+      var all = JSON.parse(sessionStorage.getItem("where2p:hours-cache") || "{}");
+      var keys = Object.keys(all);
+      if (keys.length > 5) {
+        delete all[keys[0]];
+      }
+      all[hoursCacheKey(query)] = {
+        savedAt: Date.now(),
+        elements: elements.slice(0, 200)
+      };
+      var json = JSON.stringify(all);
+      if (json.length > 120000) {
+        return;
+      }
+      sessionStorage.setItem("where2p:hours-cache", json);
+    } catch (error) {
+      // A missed cache only means the next search asks Overpass again.
+    }
+  }
+
+  function setHoursNote(message) {
+    var node = document.getElementById("hours-note");
+    if (node) {
+      node.textContent = message || "";
+    }
   }
 
   init();

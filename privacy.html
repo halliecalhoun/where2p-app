@@ -26,7 +26,7 @@
 
   <main class="prose">
     <h1>Privacy policy</h1>
-    <p>Effective November 18, 2026.</p>
+    <p>Effective December 8, 2026.</p>
     <p>
       This policy covers the Where2P website and the Where2P iOS app. Where2P helps you find a public restroom, see it on a map, and read or leave a review. There is no account.
     </p>
@@ -36,7 +36,7 @@
       When you open Where2P, or when you tap “Use my location,” the app reads your location so it can search for restrooms near you. On iPhone that read uses Apple location services, and only while you are using the app. Where2P does not track location in the background and does not store your coordinates on a server of its own.
     </p>
     <p>
-      The coordinates are sent to the <a href="https://www.refugerestrooms.org/">Refuge Restrooms</a> API as the search point for nearby listings. You can deny location permission and search for a city or address instead. The rest of the app still works.
+      The coordinates are sent to the <a href="https://www.refugerestrooms.org/">Refuge Restrooms</a> API as the search point for nearby listings. The same area is sent to a public OpenStreetMap Overpass server to look up opening hours. You can deny location permission and search for a city or address instead. The rest of the app still works.
     </p>
 
     <h2>Searches</h2>
@@ -52,14 +52,24 @@
       Reviews must be respectful, and objectionable content will be removed. You can report a review from the review list. Reporting hides that review on your device and sends the restroom id, the review id, an optional reason, and the time to the same Firebase database. Those reports are not public, and other people using the app cannot read them. You can block a reviewer's name on your device. “Reset hidden reviews” in the footer shows reported reviews and blocked names again. To report a review, email <a href="mailto:hallieacalhoun@gmail.com">hallieacalhoun@gmail.com</a>.
     </p>
 
+    <h2>Hours</h2>
+    <p>
+      Refuge Restrooms does not include opening hours. Where2P asks OpenStreetMap, through a public Overpass server, for places with hours near the spot you searched, and matches them to a listing by name and distance. A match shows the hours. If nothing matches, the listing says hours are unknown. The "Open now" filter keeps those unknown listings visible unless you turn on "Hide unknown hours."
+    </p>
+
+    <h2>Analytics</h2>
+    <p>
+      The website does not use analytics. The iOS app uses Firebase Analytics in the <code>where2p-e3170</code> project. It records a search as either a typed address or your current location, without storing the words you typed. It also records when you open a restroom, get directions, or turn a filter on or off, plus the app's usual screen and session events. It does not collect Apple's advertising identifier, it does not show the App Tracking Transparency prompt, and it does not use this information for advertising.
+    </p>
+
     <h2>Map, fonts, and libraries</h2>
     <p>
-      The map loads tiles from the OpenStreetMap tile servers. The page loads the Leaflet library from cdnjs, the Firebase client library from Google, and the Poppins font from Google Fonts. Those requests include your IP address, because that is how a browser fetches a file. Where2P does not add an advertising or analytics SDK.
+      The map loads tiles from the OpenStreetMap tile servers. The page loads the Leaflet library from cdnjs, the Firebase client library from Google, and the Poppins font from Google Fonts. Those requests include your IP address, because that is how a browser fetches a file.
     </p>
 
     <h2>Tracking</h2>
     <p>
-      Where2P does not track you across other companies' apps or websites, and it does not use your information for advertising.
+      Where2P does not track you across other companies' apps or websites, and it does not use your information for advertising. The iOS app's analytics measure Where2P itself. They are not linked to your name or to a review.
     </p>
 
     <h2>Children</h2>
