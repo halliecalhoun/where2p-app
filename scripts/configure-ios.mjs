@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 // Re-applied after `cap sync` so a regenerated Info.plist keeps the App Store keys.
 // Bundle id and device family live in the Xcode project; this script does not
@@ -61,6 +61,13 @@ function setBool(key, value) {
   );
 }
 
+function removeKey(key) {
+  const pattern = new RegExp(
+    "\\s*<key>" + key + "</key>\\s*(?:<string>[\\s\\S]*?</string>|<(?:true|false)/>)"
+  );
+  xml = xml.replace(pattern, "");
+}
+
 setString("CFBundleDisplayName", "Where2P");
 setString("NSLocationWhenInUseUsageDescription", locationUsage);
 // The geolocation plugin's iOS library references the Always key. The app only
@@ -69,6 +76,35 @@ setString("NSLocationAlwaysAndWhenInUseUsageDescription", locationUsage);
 setString("UIUserInterfaceStyle", "Light");
 setBool("ITSAppUsesNonExemptEncryption", false);
 setBool("UIViewControllerBasedStatusBarAppearance", true);
+// Ads stay off. IDFA is excluded by the AnalyticsWithoutAdIdSupport Swift
+// package trait, and this key keeps ad personalization off if a future SDK
+// build asks. Do not add NSUserTrackingUsageDescription.
+setBool("GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_PERSONALIZATION_SIGNALS", false);
+removeKey("NSUserTrackingUsageDescription");
 
 writeFileSync(plistPath, xml);
 console.log("Updated", plistPath);
+
+const googlePlist = "ios/App/App/GoogleService-Info.plist";
+if (!existsSync(googlePlist)) {
+  console.warn(
+    "\nGoogleService-Info.plist is not at ios/App/App/GoogleService-Info.plist.\n" +
+      "Analytics stays off until that file is in the app bundle. The Xcode project already copies this path.\n" +
+      "1. Open Firebase console project where2p-e3170 → Project settings → Your apps.\n" +
+      "2. Select the iOS app with bundle id com.where2p.where2p (add it there if it is missing) and enable Google Analytics. Do not enable ads.\n" +
+      "3. Download GoogleService-Info.plist and save it at ios/App/App/GoogleService-Info.plist.\n" +
+      "Do not commit the file. Do not use a plist from any other Firebase project.\n"
+  );
+} else {
+  const plist = readFileSync(googlePlist, "utf8");
+  const wrongProject = plist.includes("where2p-388bb");
+  const rightProject = plist.includes("<string>where2p-e3170</string>");
+  const rightBundle = plist.includes("<string>com.where2p.where2p</string>");
+  if (wrongProject || !rightProject || !rightBundle) {
+    console.error(
+      "ios/App/App/GoogleService-Info.plist must be the where2p-e3170 iOS app with bundle id com.where2p.where2p."
+    );
+    process.exit(1);
+  }
+  console.log("GoogleService-Info.plist matches where2p-e3170 and com.where2p.where2p.");
+}

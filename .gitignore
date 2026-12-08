@@ -11,7 +11,7 @@ ios/App/App/capacitor.config.json
 ios/App/Pods/
 ios/App/build/
 ios/DerivedData/
-ios/App/App/CapApp-SPM/symlinks/
+ios/App/CapApp-SPM/symlinks/
 
 # Xcode local state and signing material. Never commit these.
 **/xcuserdata/
@@ -24,6 +24,11 @@ ios/App/App/CapApp-SPM/symlinks/
 
 .env
 .env.*
+
+# iOS Firebase config for where2p-e3170. Download from the Firebase console.
+# The Xcode project already copies ios/App/App/GoogleService-Info.plist.
+GoogleService-Info.plist
+ios/App/App/GoogleService-Info.plist
 
 # Firebase emulator logs and cache. Rules live in database.rules.json.
 .firebase/

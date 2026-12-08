@@ -266,6 +266,42 @@ a {
   background: #d3eef2;
 }
 
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.chip-toggle {
+  min-height: 44px;
+  border: 1px solid transparent;
+}
+
+.chip-toggle[aria-pressed="true"] {
+  background: var(--teal-dark);
+  color: #fff;
+}
+
+.chip-toggle[aria-pressed="true"]:hover {
+  background: #004e5a;
+}
+
+.chip-toggle[hidden] {
+  display: none;
+}
+
+.filter-note,
+.hours-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.hours-note:empty {
+  display: none;
+}
+
 .workspace {
   display: flex;
   flex-direction: column;
@@ -341,6 +377,120 @@ a {
 .note {
   max-height: 4.35em;
   overflow: hidden;
+}
+
+.modal .note {
+  max-height: none;
+  overflow: visible;
+}
+
+.hours {
+  margin: 0 0 6px;
+  font-size: 0.92rem;
+}
+
+.hours-open {
+  color: var(--teal-dark);
+  font-weight: 600;
+}
+
+.hours-closed,
+.hours-unknown,
+.hours-pending {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.hours-detail {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 0.92rem;
+  white-space: pre-line;
+}
+
+.hours-source {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.details-code {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.details-code h3 {
+  margin: 8px 0;
+  font-size: 1.05rem;
+}
+
+.code-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.code-card {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.code-card.is-stale {
+  border-color: #e2b4b4;
+  background: #fff6f6;
+}
+
+.code-value {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.code-meta,
+.code-hidden,
+.code-stale {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.code-stale {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.code-votes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.code-votes .button,
+.code-votes .button-secondary {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.details-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.details-actions .button {
+  flex: 1 1 140px;
+}
+
+.leaflet-popup-content .popup-details {
+  min-height: 44px;
+  padding: 8px 0;
 }
 
 .badges {

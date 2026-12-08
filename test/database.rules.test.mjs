@@ -182,4 +182,126 @@ describe("Realtime Database report rules", () => {
     await assertFails(set(created(), validReview));
     await assertFails(set(push(ref(database(), RESTROOM)), validReport));
   });
+
+  it("accepts a door-code report through the same create-only path", async () => {
+    await assertSucceeds(set(push(ref(database(), "reports")), {
+      restroomId: "refuge-42",
+      reviewId: "door-code",
+      createdAt: 1730000000000,
+      reason: "Wrong code",
+    }));
+  });
+});
+
+const validCode = {
+  text: "2580",
+  name: "Ada",
+  updatedAt: 1730000000000,
+  works: 0,
+  fails: 0,
+  lastWorkAt: 0,
+  lastFailAt: 0,
+};
+
+describe("Realtime Database door code rules", () => {
+  it("allows a read of one restroom code and rejects listing every code", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await set(ref(context.database(), "codes/refuge-42"), validCode);
+    });
+    const snapshot = await assertSucceeds(get(ref(database(), "codes/refuge-42")));
+    assert.equal(snapshot.child("text").val(), "2580");
+    await assertFails(get(ref(database(), "codes")));
+    await assertFails(get(ref(database(), "/")));
+    await assertSucceeds(get(ref(database(), "codes/refuge-100")));
+    await assertFails(get(ref(database(), "codes/other-42")));
+  });
+
+  it("allows creating a code and replacing it with the counters reset", async () => {
+    await assertSucceeds(set(ref(database(), "codes/refuge-42"), validCode));
+    await assertSucceeds(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "Ask staff",
+      updatedAt: validCode.updatedAt + 1,
+    }));
+    await assertSucceeds(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "On the receipt",
+      name: "n".repeat(80),
+      updatedAt: validCode.updatedAt + 2,
+    }));
+  });
+
+  it("rejects bad text, extra fields, deletes, and a create that starts with votes", async () => {
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "https://example.com",
+    }));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "www.example.com",
+    }));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "x".repeat(61),
+    }));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "   ",
+    }));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      note: "extra",
+    }));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      works: 1,
+    }));
+    await assertFails(set(ref(database(), "codes/other-42"), validCode));
+    await assertSucceeds(set(ref(database(), "codes/refuge-42"), validCode));
+    await assertFails(remove(ref(database(), "codes/refuge-42")));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "9999",
+      updatedAt: validCode.updatedAt,
+    }));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "9999",
+      updatedAt: validCode.updatedAt + 5,
+      works: 3,
+    }));
+  });
+
+  it("allows one works or didn't-work step and rejects a jump", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await set(ref(context.database(), "codes/refuge-42"), validCode);
+    });
+    await assertSucceeds(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      works: 1,
+      lastWorkAt: validCode.updatedAt + 10,
+    }));
+    await assertSucceeds(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      works: 1,
+      lastWorkAt: validCode.updatedAt + 10,
+      fails: 1,
+      lastFailAt: validCode.updatedAt + 20,
+    }));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      works: 4,
+      fails: 1,
+      lastWorkAt: validCode.updatedAt + 10,
+      lastFailAt: validCode.updatedAt + 20,
+    }));
+    await assertFails(set(ref(database(), "codes/refuge-42"), {
+      ...validCode,
+      text: "changed",
+      works: 2,
+      fails: 1,
+      lastWorkAt: validCode.updatedAt + 30,
+      lastFailAt: validCode.updatedAt + 20,
+    }));
+  });
 });

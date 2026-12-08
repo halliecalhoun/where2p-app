@@ -11,7 +11,8 @@ const paths = ["index.html", "privacy.html", "css", "js", "images"];
 const config = await readFile(join(root, "js", "config.js"), "utf8");
 if (
   !config.includes('projectId: "where2p-e3170"') ||
-  !config.includes("https://where2p-e3170-default-rtdb.firebaseio.com")
+  !config.includes("https://where2p-e3170-default-rtdb.firebaseio.com") ||
+  config.includes("where2p-388bb")
 ) {
   console.error("js/config.js must be the where2p-e3170 Firebase web config before it is copied into the iOS app.");
   process.exit(1);

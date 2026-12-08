@@ -26,6 +26,39 @@
         }
       }
     },
+    "codes": {
+      ".read": false,
+      ".write": false,
+      "$restroomId": {
+        ".read": "$restroomId.beginsWith('refuge-') && $restroomId.length > 7",
+        ".write": "$restroomId.beginsWith('refuge-') && $restroomId.length > 7 && newData.exists() && (!data.exists() && newData.child('works').val() == 0 && newData.child('fails').val() == 0 && newData.child('lastWorkAt').val() == 0 && newData.child('lastFailAt').val() == 0 || data.exists() && newData.child('works').val() == 0 && newData.child('fails').val() == 0 && newData.child('lastWorkAt').val() == 0 && newData.child('lastFailAt').val() == 0 && newData.child('updatedAt').val() > data.child('updatedAt').val() || data.exists() && newData.child('text').val() == data.child('text').val() && newData.child('name').val() == data.child('name').val() && newData.child('updatedAt').val() == data.child('updatedAt').val() && newData.child('fails').val() == data.child('fails').val() && newData.child('lastFailAt').val() == data.child('lastFailAt').val() && newData.child('works').val() == data.child('works').val() + 1 && newData.child('lastWorkAt').val() >= data.child('updatedAt').val() || data.exists() && newData.child('text').val() == data.child('text').val() && newData.child('name').val() == data.child('name').val() && newData.child('updatedAt').val() == data.child('updatedAt').val() && newData.child('works').val() == data.child('works').val() && newData.child('lastWorkAt').val() == data.child('lastWorkAt').val() && newData.child('fails').val() == data.child('fails').val() + 1 && newData.child('lastFailAt').val() >= data.child('updatedAt').val())",
+        ".validate": "newData.hasChildren(['text', 'name', 'updatedAt', 'works', 'fails', 'lastWorkAt', 'lastFailAt'])",
+        "text": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60 && newData.val().matches(/^[A-Za-z0-9#*+,:' -]{1,60}$/) && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0 && !newData.val().contains('http') && !newData.val().contains('Http') && !newData.val().contains('HTTP') && !newData.val().contains('www.') && !newData.val().contains('WWW.')"
+        },
+        "name": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80 && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "works": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+        },
+        "fails": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+        },
+        "lastWorkAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "lastFailAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
     "$restroomId": {
       ".read": "$restroomId.beginsWith('refuge-') && $restroomId.length > 7",
       ".write": false,

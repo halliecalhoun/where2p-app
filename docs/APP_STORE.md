@@ -16,7 +16,7 @@ Open `ios/App/App.xcodeproj`. The scheme is **App**. The name on the home screen
 | Display name | Where2P |
 | Deployment target | iOS 15.0 |
 | Devices | iPhone only |
-| Version | 1.0 (build 2) |
+| Version | 1.1 (build 3) |
 | Signing | Automatic, no team set |
 
 ## 1. Tools
@@ -92,7 +92,7 @@ The status bar uses white icons over the teal header, and the header padding use
 
 `ITSAppUsesNonExemptEncryption` is `false` because the app only uses the system HTTPS stack. If App Store Connect still asks about encryption, say it only uses standard HTTPS and qualifies for the exemption.
 
-Each upload needs a new build number. In the App target, General, bump **Build** (`CURRENT_PROJECT_VERSION`). Leave **Version** (`MARKETING_VERSION`) at `1.0` until you want a new version string. Both Debug and Release have to stay in sync, or change the value in the project-level build settings so the two configurations share it.
+Each upload needs a new build number. Version 1.1 is build 3 (`MARKETING_VERSION` 1.1, `CURRENT_PROJECT_VERSION` 3) on both Debug and Release. The next upload after this one needs a higher build.
 
 ## 7. App Store Connect listing
 
@@ -127,7 +127,7 @@ Description:
 ```
 Where2P helps you find a public restroom while you are out.
 
-Search for a city or address, or use your current location. Nearby listings show up in a list and on a map, with distance and details such as accessible, all-gender, and changing table when the listing includes them.
+Search for a city or address, or use your current location. Nearby listings show up in a list and on a map, with distance and details such as accessible, all-gender, and changing table when the listing includes them. Filters narrow the list and the map. Open now uses OpenStreetMap hours when a listing matches, and says when hours are unknown.
 
 Read reviews from other people, or leave your own. No account is required. You can report a review or block a reviewer. Objectionable reviews are removed.
 
@@ -161,11 +161,12 @@ Answer **None** for violence, sexual content, profanity, substances, horror, gam
 
 Answer **Yes** to user-generated content. Reviews are public text with a display name. There is no account. The app meets [guideline 1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content) as follows:
 
-- **Report.** Every review has a Report control. Tapping it asks for confirmation and an optional reason (200 characters or fewer). Confirming hides that review on the device (local storage) and writes a create-only record at `reports/<id>` in Firebase with `restroomId`, `reviewId`, `createdAt`, and the optional `reason`. Clients cannot read, edit, or delete reports.
-- **Block.** Block reviewer hides every review with that display name on the device. The match ignores letter case. Reset hidden reviews, in the footer, clears reported reviews and blocked names on that device.
+- **Report.** Every review has a Report control. Tapping it asks for confirmation and an optional reason (200 characters or fewer). Confirming hides that review on the device (local storage) and writes a create-only record at `reports/<id>` in Firebase with `restroomId`, `reviewId`, `createdAt`, and the optional `reason`. A door code has the same Report control. That report uses `reviewId` `door-code`. Clients cannot read, edit, or delete reports.
+- **Block.** Block reviewer hides every review with that display name on the device, and every door code saved under that name. The match ignores letter case. Reset hidden reviews and codes, in the footer, clears reported reviews, reported codes, and blocked names on that device.
+- **Door codes.** One short code or note per restroom (60 characters, no links), with Still works and Didn't work. A device can vote once per code version. Recent failures with no newer confirmation are marked stale.
 - **Contact and removal.** The review form says reviews must be respectful and that objectionable content will be removed. The contact is hallieacalhoun@gmail.com, also on the privacy page. Read reports in the Firebase console (admin access bypasses the client rules) and delete the review there.
 
-Republish `database.rules.json` in the Firebase console for `where2p-e3170` after this change is merged, before you submit. Until those rules are live, Report still hides the review on the device, but the report write is rejected.
+Republish `database.rules.json` in the Firebase console for `where2p-e3170` after this change is merged, before you submit the iOS build. Until those rules are live, saving a door code is rejected, and Report still hides the review or code on the device, but the report write is rejected.
 
 ### Review notes
 
@@ -176,9 +177,13 @@ Where2P finds public restrooms. No account.
 
 Location: iOS asks on launch so the app can search near you. Denying permission is fine. Search for Austin, TX instead. Location is when-in-use only (Core Location through Capacitor Geolocation). It is sent to the Refuge Restrooms API as the search point and is not stored by us. A typed city or address is geocoded with Photon (photon.komoot.io).
 
-The map is Leaflet 1.9.4 with OpenStreetMap tiles (tile.openstreetmap.org). Where2P does not use Google Maps or Apple Maps. Listings come from the Refuge Restrooms API. If a listing includes a directions URL, that link opens as written (Safari View on iOS). Other direction notes are plain text.
+The map is Leaflet 1.9.4 with OpenStreetMap tiles (tile.openstreetmap.org). Where2P does not use Google Maps. Listings come from the Refuge Restrooms API. Get directions opens walking directions in Apple Maps. On the website it opens OpenStreetMap directions. If a listing includes its own directions URL, that link still opens as written (Safari View on iOS).
 
-Reviews are user-generated (name, rating, and text in Firebase Realtime Database, project where2p-e3170). Every review has Report and Block reviewer. Report asks you to confirm, then hides that review on the device and sends a create-only report we read in the Firebase console. Block reviewer hides that display name on the device, ignoring letter case. Reset hidden reviews is in the footer. The review form says reviews must be respectful and that objectionable content will be removed. Contact: hallieacalhoun@gmail.com.
+Filters: Accessible, Gender-neutral, Changing table, and Open now. They apply to the list and the map. Open now hides places known to be closed and keeps places with unknown hours, labeled Hours unknown. Hide unknown hours is available while Open now is on. Hours come from one OpenStreetMap Overpass query per search, matched by name and distance. Details show the schedule or Hours unknown.
+
+Analytics (iOS only): Firebase Analytics on project where2p-e3170. No IDFA and no App Tracking Transparency prompt. Events: search (typed address or current location), restroom_view, get_directions, filter_toggle (filter name), plus the SDK's screen and session events. The website does not send analytics. GoogleService-Info.plist has to be in the app before this build; see the analytics section below.
+
+Reviews are user-generated (name, rating, and text in Firebase Realtime Database, project where2p-e3170). Every review has Report and Block reviewer. A door code or short note can be saved on a restroom, with Still works and Didn't work. Report on a code hides it on the device and sends a create-only report with review id door-code. Block name hides that display name's reviews and door codes on the device, ignoring letter case. Reset hidden reviews and codes is in the footer. The forms say content must be respectful and that objectionable content will be removed. Contact: hallieacalhoun@gmail.com.
 
 Footer links open in Safari View. Airplane mode shows an offline message. Search, the map, and reviews need a connection.
 ```
@@ -187,7 +192,7 @@ Add a phone number Connect can use. That field is required and it is yours, not 
 
 ## 8. Privacy nutrition label
 
-Answer from what the app actually does. **Data Used to Track You: none.** **Data Linked to You: none.** There is no account, no IDFA, and no analytics SDK. The name on a review is not tied to an Apple ID or a device id by this app.
+Answer from what the app actually does. **Data Used to Track You: none.** **Data Linked to You: none.** There is no account and no IDFA. The iOS app uses Firebase Analytics without the advertising identifier and without an App Tracking Transparency prompt. The name on a review is not tied to an Apple ID or a device id by this app.
 
 Under **Data Not Linked to You**, declare:
 
@@ -198,10 +203,12 @@ Under **Data Not Linked to You**, declare:
 | Search History | App Functionality | The city or address is sent to Photon (photon.komoot.io) to geocode. The last query also sits in session storage on the device. |
 | Name | App Functionality | The name someone types on a review. Stored in Firebase Realtime Database (`where2p-e3170`, us-central1) and shown with the review. |
 | Other User Content | App Functionality | The rating and review text, same Firebase path. A report may include an optional reason (200 characters or fewer) under `reports/`. Clients cannot read reports. |
+| Product Interaction | Analytics | iOS only. Firebase Analytics on `where2p-e3170`: search method, restroom view, directions, and filter toggles, plus screen and session events. Not linked to a person. The website does not send these. |
+| Device ID | Analytics | iOS only. Firebase's app instance id. Not the advertising identifier, not used to track across other companies' apps, and not linked to a review name. |
 
-Do not declare email, phone, photos, health, financial info, contacts, browsing history, purchases, or diagnostics. Do not turn on tracking.
+Do not declare email, phone, photos, health, financial info, contacts, browsing history, purchases, or advertising data. Do not turn on tracking. Do not answer that the app collects the advertising identifier.
 
-The app does not receive a device identifier. Loading Leaflet, Firebase, the font, and map tiles does send an IP address to cdnjs, Google, and the OpenStreetMap tile servers as part of fetching those files. That is disclosed on `privacy.html`. It is not a data type you collect into your own database.
+The app does not collect the advertising identifier. On iOS, Firebase Analytics creates an app instance id, which is the Device ID row above. Loading Leaflet, Firebase, the font, and map tiles does send an IP address to cdnjs, Google, and the OpenStreetMap tile servers as part of fetching those files. That is disclosed on `privacy.html`. It is not a data type you collect into your own database.
 
 `ios/App/App/PrivacyInfo.xcprivacy` records the same types for the privacy manifest, with tracking off. Capacitor's own manifest is pulled in by the Swift package.
 
@@ -214,11 +221,49 @@ Apple rejects apps that are just a website in a web view. This project is still 
 - Status bar overlay with white icons, and safe-area padding so the UI misses the notch and the home indicator.
 - `@capacitor/network` plus an offline bar. Search, location lookup, the directory, and reviews fail with a clear message when there is no connection.
 - `http` and `https` links to other sites open in the in-app browser instead of navigating the web view away from the app.
+- Firebase Analytics through `@capacitor-firebase/analytics`, without the advertising identifier. See section 10. The website build does not use it.
 - The web view is pinned to a mobile layout so the map and the search field behave like the phone site. Map tiles, Photon, Refuge Restrooms, and Firebase are loaded as subresources. `limitsNavigationsToAppBoundDomains` is left off so those hosts are not blocked.
 
 If review rejects 4.2 anyway, more CSS will not fix it. The next step is a native screen (a SwiftUI list, for example) rather than another wrapper pass.
 
-## 10. After the site changes
+## 10. Analytics for 1.1
+
+The iOS app uses `@capacitor-firebase/analytics` 8 against Firebase project `where2p-e3170`. The website and GitHub Pages do not log events. There is no IDFA collection: `capacitor.config.js` enables the Swift package trait `AnalyticsWithoutAdIdSupport`, which links `FirebaseAnalyticsCore` instead of the ad-id build. `Info.plist` does not contain `NSUserTrackingUsageDescription`, and ad personalization is off. Do not add an App Tracking Transparency prompt.
+
+`GoogleService-Info.plist` is not in git. The Xcode project already has it as a resource at `ios/App/App/GoogleService-Info.plist`, so the build fails until the file is there. Dropping the file in that path is the whole install. Do not commit it.
+
+1. Open [Firebase console](https://console.firebase.google.com/) and select project **where2p-e3170**. Do not download a plist from any other project.
+2. Project settings → Your apps. Select the iOS app whose bundle id is `com.where2p.where2p`. If it is not listed, add an iOS app with that bundle id, enable Google Analytics, and do not enable ads.
+3. Download **GoogleService-Info.plist**.
+4. Save it as `ios/App/App/GoogleService-Info.plist`. `npm run ios:configure` checks that the file's project is `where2p-e3170` and its bundle id is `com.where2p.where2p`, and stops if it is not.
+5. From the repo root:
+
+```bash
+npm install
+npm run cap:sync
+```
+
+`cap:sync` copies the site into the app, refreshes the Swift packages (including Firebase Analytics with the no-IDFA trait), and re-applies the Info.plist keys. This project uses Swift Package Manager. There is no Podfile and no `pod install`.
+
+6. Open `ios/App/App.xcodeproj`. The plist should already be in the App target's Copy Bundle Resources. Archive as 1.1 (3).
+
+Until the plist is in the bundle, the plugin logs that Firebase is not configured and analytics calls do nothing. The rest of the app still runs. A plist from a different Firebase project is rejected by `npm run ios:configure`.
+
+Events, all from the iOS app:
+
+| Event | When | Parameters |
+| --- | --- | --- |
+| `search` | A search starts | `method`: `address` or `current_location`. The typed text is not sent. |
+| `restroom_view` | Details open | `restroom_id` |
+| `get_directions` | Directions | `restroom_id` |
+| `filter_toggle` | A filter chip | `filter_name`, `enabled` (`true` or `false`) |
+| `code_view` | A door code is shown | `restroom_id`. The code text is not sent. |
+| `code_submit` | A door code is saved | `restroom_id`. The code text is not sent. |
+| `code_vote` | Still works or Didn't work | `restroom_id`, `vote` (`works` or `didnt_work`). The code text is not sent. |
+| `screen_view` | Home, details, reviews, add review | screen name, via `setCurrentScreen` |
+| `session_start` and `first_open` | Automatic, from the native SDK once the plist is present | none we set |
+
+## 11. After the site changes
 
 ```bash
 npm run cap:sync
@@ -231,5 +276,6 @@ The Pages site does not use this command. Pushing `master` is still how the webs
 ## Known limits
 
 - Public OpenStreetMap tiles are what the site already uses. The tile servers are not meant for a large production app. Fine for a first build. If traffic grows, point Leaflet at a tile host that allows it.
-- Review and report access is `database.rules.json` on the `where2p-e3170` Realtime Database (us-central1). Publishing those rules is a Firebase console or CLI step, not an Xcode one. See the README. After this file changes on `master`, republish it in the Firebase console (Realtime Database → Rules → Publish) or with `npx firebase-tools deploy --only database` before you submit the build. Report writes fail until that publish. Hiding a review on the device does not. The database is empty until the rules are published and someone leaves a review.
+- Opening hours depend on a public Overpass server and on someone having tagged `opening_hours` near that listing. One query is sent per search. If the servers are busy, listings say Hours unknown. Open now still shows those.
+- Review, report, and door-code access is `database.rules.json` on the `where2p-e3170` Realtime Database (us-central1). Publishing those rules is a Firebase console or CLI step, not an Xcode one. See the README. After this file changes on `master`, republish it in the Firebase console (Realtime Database → Rules → Publish) or with `npx firebase-tools deploy --only database` before you submit the build. Report writes and door-code saves fail until that publish. Hiding a review or code on the device does not.
 - `NSLocationAlwaysAndWhenInUseUsageDescription` is present because `@capacitor/geolocation` 8 says the underlying iOS library requires the key. Do not add the location background mode.

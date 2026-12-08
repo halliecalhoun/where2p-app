@@ -16,7 +16,20 @@
     isNative: isNative,
     isOnline: typeof navigator === "undefined" ? true : navigator.onLine !== false,
     ready: Promise.resolve(),
-    getCurrentPosition: null
+    getCurrentPosition: null,
+    // GitHub Pages and any non-native build stop here. No Firebase web SDK,
+    // no cookies, and no events. The iOS app replaces these with the native
+    // Firebase Analytics plugin.
+    logEvent: function () {
+      return Promise.resolve();
+    },
+    setScreen: function () {
+      return Promise.resolve();
+    },
+    openUrl: function (url) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return Promise.resolve();
+    }
   };
 
   function publish(status) {
@@ -74,6 +87,44 @@
       finish();
     }).catch(finish);
   });
+
+  api.logEvent = function (name, params) {
+    return call("FirebaseAnalytics", "logEvent", {
+      name: name,
+      params: params || {}
+    }).catch(function () {});
+  };
+
+  api.setScreen = function (screenName) {
+    return call("FirebaseAnalytics", "setCurrentScreen", {
+      screenName: screenName,
+      screenClassOverride: screenName
+    }).catch(function () {});
+  };
+
+  api.openUrl = function (url) {
+    return call("Browser", "open", {
+      url: url,
+      presentationStyle: "fullscreen",
+      toolbarColor: "#007c91"
+    }).catch(function () {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
+  };
+
+  // Consent is denied for ads. Analytics storage stays on. There is no ATT
+  // prompt and the iOS build does not link AdSupport, so the advertising
+  // identifier is not collected. session_start comes from the native SDK
+  // once GoogleService-Info.plist is in the bundle. Without that file the
+  // plugin leaves Firebase unconfigured and these calls no-op.
+  Promise.all([
+    call("FirebaseAnalytics", "setConsent", { type: "AD_STORAGE", status: "DENIED" }),
+    call("FirebaseAnalytics", "setConsent", { type: "AD_USER_DATA", status: "DENIED" }),
+    call("FirebaseAnalytics", "setConsent", { type: "AD_PERSONALIZATION", status: "DENIED" }),
+    call("FirebaseAnalytics", "setConsent", { type: "ANALYTICS_STORAGE", status: "GRANTED" }),
+    call("FirebaseAnalytics", "setEnabled", { enabled: true }),
+    api.setScreen("home")
+  ]).catch(function () {});
 
   document.addEventListener("click", function (event) {
     var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
