@@ -89,7 +89,11 @@ a {
 .site-header {
   position: sticky;
   top: 0;
-  z-index: 500;
+  /* Leaflet controls use z-index 1000. A sticky header at 500 loses to them
+     in WebKit when the list scrolls the map underneath, even with isolation
+     on the map. Stay above that, and below dialogs. */
+  z-index: 1600;
+  transform: translateZ(0);
   min-height: var(--header-h);
   display: flex;
   align-items: center;
@@ -532,10 +536,11 @@ a {
 
 .map-panel {
   position: relative;
+  z-index: 0;
   height: 220px;
   scroll-margin-top: var(--header-h);
-  /* Leaflet zoom controls use z-index 1000. Keep that stack inside the map
-     so it stays under the sticky header and under dialogs. */
+  /* Keep Leaflet's own z-index (controls at 1000, panes under that) inside
+     this box so attribution and zoom stay under the header and dialogs. */
   isolation: isolate;
 }
 

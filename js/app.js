@@ -2,7 +2,16 @@
   "use strict";
 
   var REFUGE_ENDPOINT = "https://www.refugerestrooms.org/api/v1/restrooms/by_location";
-  var GEOCODE_ENDPOINT = "https://photon.komoot.io/api/";
+  // Nominatim is first because Photon was taking about 19s, and search gave up
+  // at 12s. Nominatim's usage policy: at most one request per second, no
+  // autocomplete, cache repeats, and say the data is from OpenStreetMap.
+  // Photon is only used when Nominatim does not answer.
+  var NOMINATIM_ENDPOINT = "https://nominatim.openstreetmap.org/search";
+  var PHOTON_ENDPOINT = "https://photon.komoot.io/api/";
+  var GEOCODE_CACHE_KEY = "where2p:geocode-cache";
+  var NOMINATIM_GAP_MS = 1000;
+  var NOMINATIM_TIMEOUT_MS = 8000;
+  var PHOTON_TIMEOUT_MS = 22000;
   var STORAGE_KEY = "where2p:last-query";
   var HIDDEN_REVIEWS_KEY = "where2p:hidden-reviews";
   var BLOCKED_NAMES_KEY = "where2p:blocked-names";
@@ -35,6 +44,7 @@
   var detailsId = "";
   var hoursAbort = null;
   var hoursWatchdog = null;
+  var nominatimNotBefore = 0;
   var codeHasText = {};
   var filters = {
     accessible: false,
@@ -366,14 +376,13 @@
     setStatus("Looking up " + query + "…");
     setOriginLegend("Searched spot");
 
-    fetchJson(GEOCODE_ENDPOINT + "?q=" + encodeURIComponent(query) + "&limit=1&lang=en")
-      .then(function (data) {
+    geocodeQuery(query)
+      .then(function (point) {
         if (id !== requestId) {
           setBusy(false, id);
           return null;
         }
-        var feature = data.features && data.features[0];
-        if (!feature || !feature.geometry) {
+        if (!point) {
           setBusy(false, id);
           setStatus("No place matched \"" + query + "\". Try a city or a street address.");
           return null;
@@ -383,15 +392,8 @@
         } catch (error) {
           // Ignore storage failures. Search still works.
         }
-        var coordinates = feature.geometry.coordinates || [];
-        var lat = Number(coordinates[1]);
-        var lng = Number(coordinates[0]);
-        if (!isFinite(lat) || !isFinite(lng)) {
-          setBusy(false, id);
-          setStatus("No place matched \"" + query + "\". Try a city or a street address.");
-          return null;
-        }
-        return loadRestrooms(lat, lng, placeLabel(feature.properties, query), id);
+        writeGeocodeCache(query, point);
+        return loadRestrooms(point.lat, point.lng, point.label || query, id);
       })
       .catch(function () {
         if (id !== requestId) {
@@ -822,13 +824,14 @@
     });
   }
 
-  function fetchJson(url) {
+  function fetchJson(url, timeoutMs, init) {
     var controller = new AbortController();
     var timer = setTimeout(function () {
       controller.abort();
-    }, 12000);
+    }, timeoutMs || 12000);
+    var options = Object.assign({}, init || {}, { signal: controller.signal });
 
-    return fetch(url, { signal: controller.signal }).then(function (response) {
+    return fetch(url, options).then(function (response) {
       if (!response.ok) {
         throw new Error("Request failed");
       }
@@ -839,6 +842,136 @@
     }, function (error) {
       clearTimeout(timer);
       throw error;
+    });
+  }
+
+  function geocodeQuery(query) {
+    var cached = readGeocodeCache(query);
+    if (cached) {
+      return Promise.resolve(cached);
+    }
+    return geocodeNominatim(query).then(function (point) {
+      return point;
+    }, function () {
+      return geocodePhoton(query);
+    });
+  }
+
+  function geocodeNominatim(query) {
+    var wait = Math.max(0, nominatimNotBefore - Date.now());
+    nominatimNotBefore = Date.now() + wait + NOMINATIM_GAP_MS;
+    var url = NOMINATIM_ENDPOINT +
+      "?format=jsonv2&limit=1&addressdetails=1&accept-language=en&q=" +
+      encodeURIComponent(query);
+    return pause(wait).then(function () {
+      return fetchJson(url, NOMINATIM_TIMEOUT_MS, {
+        referrerPolicy: "strict-origin-when-cross-origin"
+      }).then(function (data) {
+        if (!Array.isArray(data)) {
+          throw new Error("nominatim");
+        }
+        return fromNominatim(data[0], query);
+      });
+    });
+  }
+
+  function geocodePhoton(query) {
+    var url = PHOTON_ENDPOINT + "?q=" + encodeURIComponent(query) + "&limit=1&lang=en";
+    return fetchJson(url, PHOTON_TIMEOUT_MS).then(function (data) {
+      return fromPhoton(data, query);
+    });
+  }
+
+  function fromNominatim(item, fallback) {
+    if (!item) {
+      return null;
+    }
+    var address = item.address || {};
+    var locality = address.city || address.town || address.village || address.hamlet || address.municipality || "";
+    var label = placeLabel({
+      name: item.name || locality,
+      city: locality,
+      state: address.state || ""
+    }, item.display_name || fallback);
+    return pointFromLatLng(item.lat, item.lon, label, fallback);
+  }
+
+  function fromPhoton(data, fallback) {
+    var feature = data && data.features && data.features[0];
+    if (!feature || !feature.geometry) {
+      return null;
+    }
+    var coordinates = feature.geometry.coordinates || [];
+    return pointFromLatLng(
+      coordinates[1],
+      coordinates[0],
+      placeLabel(feature.properties, fallback),
+      fallback
+    );
+  }
+
+  function pointFromLatLng(lat, lng, label, fallback) {
+    lat = Number(lat);
+    lng = Number(lng);
+    if (!isFinite(lat) || !isFinite(lng)) {
+      return null;
+    }
+    return {
+      lat: lat,
+      lng: lng,
+      label: label || fallback
+    };
+  }
+
+  function geocodeCacheKey(query) {
+    return String(query || "").trim().toLowerCase();
+  }
+
+  function readGeocodeCache(query) {
+    try {
+      var all = JSON.parse(sessionStorage.getItem(GEOCODE_CACHE_KEY) || "{}");
+      var hit = all[geocodeCacheKey(query)];
+      if (!hit || !isFinite(Number(hit.lat)) || !isFinite(Number(hit.lng))) {
+        return null;
+      }
+      return {
+        lat: Number(hit.lat),
+        lng: Number(hit.lng),
+        label: hit.label || query
+      };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeGeocodeCache(query, point) {
+    if (!point || !isFinite(point.lat) || !isFinite(point.lng)) {
+      return;
+    }
+    try {
+      var all = JSON.parse(sessionStorage.getItem(GEOCODE_CACHE_KEY) || "{}");
+      var keys = Object.keys(all);
+      if (keys.length > 24) {
+        delete all[keys[0]];
+      }
+      all[geocodeCacheKey(query)] = {
+        lat: point.lat,
+        lng: point.lng,
+        label: point.label
+      };
+      sessionStorage.setItem(GEOCODE_CACHE_KEY, JSON.stringify(all));
+    } catch (error) {
+      // Search still works without the cache.
+    }
+  }
+
+  function pause(ms) {
+    return new Promise(function (resolve) {
+      if (!ms) {
+        resolve();
+        return;
+      }
+      setTimeout(resolve, ms);
     });
   }
 

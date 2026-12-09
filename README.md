@@ -23,7 +23,7 @@ Open [http://localhost:8080](http://localhost:8080). Search works right away. "U
 - HTML, CSS, and JavaScript, with no framework and no build
 - [Leaflet](https://leafletjs.com/) and [OpenStreetMap](https://www.openstreetmap.org/copyright) for the map
 - [Refuge Restrooms](https://www.refugerestrooms.org/) for the restroom listings
-- [Photon](https://photon.komoot.io/) to turn a city or address into coordinates
+- [Nominatim](https://nominatim.openstreetmap.org/) to turn a city or address into coordinates, with [Photon](https://photon.komoot.io/) if Nominatim does not answer
 - [Firebase Realtime Database](https://firebase.google.com/docs/database) for reviews
 - [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) for opening hours, parsed with [opening_hours](https://github.com/opening-hours/opening_hours.js)
 - Firebase Analytics on iOS only, through `@capacitor-firebase/analytics`. The website does not send analytics events.
