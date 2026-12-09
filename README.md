@@ -67,7 +67,7 @@ npx firebase-tools deploy --only database
 
 ### Hours
 
-Refuge listings do not include hours. After each search, Where2P sends one Overpass query for `opening_hours` within 160 meters of each name, and for toilets within 50 meters. The query goes to the free continental extract at ovp.dresel.systems that covers the search point. A listing is matched by name and distance. The details view shows the schedule or "Hours unknown."
+Refuge listings do not include hours. After each search, Where2P sends one Overpass query for every `opening_hours` tag in a box around those results, then matches on the device. The query goes to the free continental extract at ovp.dresel.systems that covers the search point. If that response fails or times out, the same query goes to overpass-api.de. A listing matches the same name or brand within 250 meters. A listing that is only named as a restroom can match a public toilet within 50 meters. An empty result or an error is not cached. The details view shows the schedule or "Hours unknown."
 
 Open now hides places that are known to be closed and keeps places whose hours are unknown, labeled "Hours unknown." OSM is missing hours for a lot of these listings, and hiding them would often empty the list. "Hide unknown hours" appears while Open now is on if you only want places confirmed open. The clock is the restroom's time zone, not the phone's.
 

@@ -193,26 +193,50 @@ test("empty copy explains filters and a directory miss differently", () => {
   assert.match(hours.countText(1, 4, "Seattle"), /^1 of 4 restrooms near Seattle$/);
 });
 
-test("picks a continental Overpass extract from the search point", () => {
-  assert.deepEqual(hours.endpointsFor(47.6, -122.3), ["https://ovp.dresel.systems/api-na/interpreter"]);
-  assert.deepEqual(hours.endpointsFor(48.8, 2.3), ["https://ovp.dresel.systems/api/interpreter"]);
-  assert.deepEqual(hours.endpointsFor(-33.8, 151.2), ["https://ovp.dresel.systems/api-oc/interpreter"]);
-  assert.deepEqual(hours.endpointsFor(-23.5, -46.6), ["https://ovp.dresel.systems/api-sa/interpreter"]);
-  assert.deepEqual(hours.endpointsFor(1.3, 103.8), ["https://ovp.dresel.systems/api-as/interpreter"]);
-  assert.deepEqual(hours.endpointsFor(-1.3, 36.8), ["https://ovp.dresel.systems/api-af/interpreter"]);
-  assert.deepEqual(hours.endpointsFor(19.4, -99.1), ["https://ovp.dresel.systems/api-na/interpreter"]);
+const fallback = "https://overpass-api.de/api/interpreter";
+
+function assertRegion(lat, lng, region) {
+  assert.deepEqual(hours.endpointsFor(lat, lng), [
+    "https://ovp.dresel.systems/" + region + "/interpreter",
+    fallback
+  ]);
+}
+
+test("picks a continental Overpass extract, then the public fallback", () => {
+  assertRegion(47.6, -122.3, "api-na");
+  assertRegion(32.7978, -117.2548, "api-na");
+  assertRegion(48.8, 2.3, "api");
+  assertRegion(-33.8, 151.2, "api-oc");
+  assertRegion(-23.5, -46.6, "api-sa");
+  assertRegion(1.3, 103.8, "api-as");
+  assertRegion(-1.3, 36.8, "api-af");
+  assertRegion(19.4, -99.1, "api-na");
+  assert.ok(hours.CLIENT_TIMEOUT_MS > hours.SERVER_TIMEOUT * 1000);
+  assert.ok(hours.CLIENT_TIMEOUT_MS >= 25000);
 });
 
-test("the Overpass query is one small request per search", () => {
+test("the Overpass query is one bbox for opening hours", () => {
   const query = hours.buildOverpassQuery([urara, aquarium, generic]);
-  assert.match(query, /\[timeout:12\]/);
-  assert.match(query, /name"~"urara"/);
-  assert.match(query, /name"~"aquarium"/);
-  assert.equal(query.includes("around:5000"), false);
-  assert.equal(query.includes("around:" + hours.NAME_RADIUS), true);
-  const toilets = query.split('amenity"="toilets"').length - 1;
-  assert.equal(toilets, 3);
+  assert.match(query, /\[timeout:25\]/);
+  assert.equal(query.includes("name~"), false);
+  assert.equal(query.includes("around:"), false);
+  assert.equal((query.match(/\["opening_hours"\]/g) || []).length, 1);
+  const box = query.match(/\["opening_hours"\]\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\)/);
+  assert.ok(box);
+  const south = Number(box[1]);
+  const west = Number(box[2]);
+  const north = Number(box[3]);
+  const east = Number(box[4]);
+  assert.ok(south < north);
+  assert.ok(west < east);
+  for (const place of [urara, aquarium, generic]) {
+    assert.ok(place.latitude > south && place.latitude < north);
+    assert.ok(place.longitude > west && place.longitude < east);
+  }
+  const edge = Math.max(urara.latitude, aquarium.latitude, generic.latitude) + (250 / 111320);
+  assert.ok(edge < north);
   assert.equal(hours.buildOverpassQuery([]), "");
+  assert.equal(hours.buildOverpassQuery([{ name: "No coordinates" }]), "");
 });
 
 test("way elements use their center", () => {
@@ -237,6 +261,146 @@ test("way elements use their center", () => {
   assert.equal(parsed.length, 2);
   assert.equal(parsed[0].lat, 47.6);
   assert.equal(parsed[0].opening_hours, "Mo-Fr 09:00-17:00");
+});
+
+test("a runtime error or timeout remark is a failed Overpass response", () => {
+  const timedOut = JSON.parse(readFileSync(join(root, "test/fixtures/overpass-runtime-error.json"), "utf8"));
+  assert.equal(hours.overpassFailed(timedOut), true);
+  assert.equal(hours.overpassOk(timedOut), false);
+  assert.match(timedOut.remark, /runtime error/);
+  assert.match(timedOut.remark, /timed out/);
+  assert.equal(hours.overpassOk({ elements: [] }), true);
+  assert.equal(hours.overpassFailed({ elements: [], remark: "runtime error: Query timed out" }), true);
+  assert.equal(hours.overpassOk({ error: "banned" }), false);
+  assert.equal(hours.hoursCacheable([]), false);
+  assert.equal(hours.hoursCacheable(null), false);
+  assert.equal(hours.hoursCacheable([{ id: "n/1" }]), true);
+});
+
+test("same name or brand within 250m matches, and a different business does not", () => {
+  const origin = { ...urara, name: "Better Buzz Coffee", latitude: 32.79503, longitude: -117.25436 };
+  const metersNorth = (meters) => origin.latitude + meters / 111320;
+  const same = {
+    id: "n/near",
+    lat: metersNorth(200),
+    lng: origin.longitude,
+    name: "Cafe counter",
+    brand: "Better Buzz Coffee",
+    opening_hours: "Mo-Su 05:00-21:00",
+    amenity: "cafe"
+  };
+  const neighbor = {
+    id: "n/other",
+    lat: metersNorth(20),
+    lng: origin.longitude,
+    name: "Taco Bell",
+    brand: "Taco Bell",
+    opening_hours: "Mo-Su 08:00-24:00",
+    amenity: "fast_food"
+  };
+  const far = {
+    id: "n/far",
+    lat: metersNorth(400),
+    lng: origin.longitude,
+    name: "Better Buzz Coffee",
+    brand: "Better Buzz Coffee",
+    opening_hours: "Mo-Su 06:00-18:00",
+    amenity: "cafe"
+  };
+  const matched = hours.attachHours([origin], [neighbor, far, same]);
+  assert.equal(matched[0].openingHours, "Mo-Su 05:00-21:00");
+  assert.equal(matched[0].hoursMatchName, "Cafe counter");
+
+  const onlyFar = hours.attachHours([origin], [neighbor, far]);
+  assert.equal(onlyFar[0].openingHours, "");
+
+  const exactFar = {
+    ...far,
+    lat: metersNorth(260),
+    name: "Better Buzz Coffee"
+  };
+  assert.equal(hours.attachHours([origin], [exactFar])[0].openingHours, "");
+  const exactNear = { ...exactFar, lat: metersNorth(240) };
+  assert.equal(hours.attachHours([origin], [neighbor, exactNear])[0].hoursMatchName, "Better Buzz Coffee");
+});
+
+test("Pacific Beach fixtures match only the same store", () => {
+  const places = JSON.parse(readFileSync(join(root, "test/fixtures/refuge-pacific-beach.json"), "utf8"));
+  const overpass = JSON.parse(readFileSync(join(root, "test/fixtures/overpass-pacific-beach.json"), "utf8"));
+  assert.equal(places.length, 20);
+  assert.equal(hours.overpassOk(overpass), true);
+  const elements = hours.osmElementsFromOverpass(overpass);
+  const matched = hours.attachHours(places, elements);
+  const withHours = matched.filter((place) => place.openingHours);
+  assert.equal(withHours.length, 1);
+  assert.equal(withHours[0].name, "Plant Power Fast Food");
+  assert.equal(withHours[0].hoursMatchName, "Plant Power");
+  assert.equal(withHours[0].openingHours, "Mo-Su 07:00-22:00");
+  assert.equal(matched.find((place) => place.name === "Better Buzz Coffee").openingHours, "");
+  assert.ok(matched.filter((place) => place.name === "Starbucks").every((place) => place.openingHours === ""));
+  assert.equal(matched.find((place) => place.name === "Public Restroom").openingHours, "");
+
+  const query = hours.buildOverpassQuery(places);
+  assert.equal((query.match(/\["opening_hours"\]/g) || []).length, 1);
+  assert.equal(query.includes("name~"), false);
+});
+
+test("real Refuge JSON does not turn false or missing amenities into true", () => {
+  const places = JSON.parse(readFileSync(join(root, "test/fixtures/refuge-pacific-beach.json"), "utf8"));
+  assert.ok(places.some((place) => place.accessible === false));
+  assert.ok(places.some((place) => place.unisex === false));
+  assert.ok(places.some((place) => place.changing_table === false));
+  for (const place of places) {
+    const flags = hours.amenityFlags(place);
+    assert.equal(flags.accessible, place.accessible === true);
+    assert.equal(flags.unisex, place.unisex === true);
+    assert.equal(flags.changing_table, place.changing_table === true);
+    assert.deepEqual(hours.amenityLabels(place), [
+      flags.accessible ? "Accessible" : "",
+      flags.unisex ? "All-gender" : "",
+      flags.changing_table ? "Changing table" : ""
+    ].filter(Boolean));
+  }
+
+  const pannikin = places.find((place) => place.id === 62749);
+  assert.equal(pannikin.name, "Pannikin Coffee");
+  assert.deepEqual(hours.amenityFlags(pannikin), {
+    accessible: false,
+    unisex: false,
+    changing_table: false
+  });
+  assert.deepEqual(hours.amenityLabels(pannikin), []);
+  assert.equal(hours.matchesFilters(pannikin, { accessible: true }), false);
+  assert.equal(hours.matchesFilters(pannikin, { unisex: true }), false);
+  assert.equal(hours.matchesFilters(pannikin, { changing_table: true }), false);
+
+  const church = places.find((place) => place.id === 55945);
+  assert.deepEqual(hours.amenityFlags(church), {
+    accessible: true,
+    unisex: false,
+    changing_table: true
+  });
+  assert.deepEqual(hours.amenityLabels(church), ["Accessible", "Changing table"]);
+  assert.equal(hours.matchesFilters(church, { unisex: true }), false);
+  assert.equal(hours.matchesFilters(church, { accessible: true, changing_table: true }), true);
+
+  const blank = { name: "Cached listing", latitude: 32.8, longitude: -117.25 };
+  assert.deepEqual(hours.amenityFlags(blank), {
+    accessible: false,
+    unisex: false,
+    changing_table: false
+  });
+  assert.equal(hours.matchesFilters(blank, { accessible: true }), false);
+  assert.equal(hours.matchesFilters(blank, { unisex: true }), false);
+  assert.equal(hours.matchesFilters(blank, { changing_table: true }), false);
+
+  const junk = { accessible: "false", unisex: "true", changing_table: 1 };
+  assert.deepEqual(hours.amenityFlags(junk), {
+    accessible: false,
+    unisex: false,
+    changing_table: false
+  });
+  assert.equal(hours.matchesFilters(junk, { accessible: true, unisex: true, changing_table: true }), false);
 });
 
 test("vendored browser builds match the installed libraries", () => {
