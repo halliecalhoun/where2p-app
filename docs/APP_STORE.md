@@ -92,7 +92,7 @@ The status bar uses white icons over the teal header, and the header padding use
 
 `ITSAppUsesNonExemptEncryption` is `false` because the app only uses the system HTTPS stack. If App Store Connect still asks about encryption, say it only uses standard HTTPS and qualifies for the exemption.
 
-Each upload needs a new build number. Version 1.1 is build 4 (`MARKETING_VERSION` 1.1, `CURRENT_PROJECT_VERSION` 4) on both Debug and Release. The next upload after this one needs a higher build.
+Each upload needs a new build number. Version 1.1 is build 5 (`MARKETING_VERSION` 1.1, `CURRENT_PROJECT_VERSION` 5) on both Debug and Release. The next upload after this one needs a higher build.
 
 ## 7. App Store Connect listing
 
@@ -175,7 +175,7 @@ Paste this into App Review Information. There is no demo account.
 ```
 Where2P finds public restrooms. No account.
 
-Location: iOS asks on launch so the app can search near you. Denying permission is fine. Search for Austin, TX instead. Location is when-in-use only (Core Location through Capacitor Geolocation). It is sent to the Refuge Restrooms API as the search point and is not stored by us. A typed city or address is geocoded with Photon (photon.komoot.io).
+Location: iOS asks on launch so the app can search near you. Denying permission is fine. Search for Austin, TX instead. Location is when-in-use only (Core Location through Capacitor Geolocation). It is sent to the Refuge Restrooms API as the search point and is not stored by us. A typed city or address is geocoded with OpenStreetMap Nominatim. If that does not answer, Photon (photon.komoot.io) is the fallback.
 
 The map is Leaflet 1.9.4 with OpenStreetMap tiles (tile.openstreetmap.org). Where2P does not use Google Maps. Listings come from the Refuge Restrooms API. Get directions opens walking directions in Apple Maps. On the website it opens OpenStreetMap directions. If a listing includes its own directions URL, that link still opens as written (Safari View on iOS).
 
@@ -200,7 +200,7 @@ Under **Data Not Linked to You**, declare:
 | --- | --- | --- |
 | Precise Location | App Functionality | "Use my location" and the launch lookup. Coordinates go to the Refuge Restrooms API. Not stored by Where2P. |
 | Coarse Location | App Functionality | The person can choose Approximate Location on the iOS prompt. Same use as precise. |
-| Search History | App Functionality | The city or address is sent to Photon (photon.komoot.io) to geocode. The last query also sits in session storage on the device. |
+| Search History | App Functionality | The city or address is sent to OpenStreetMap Nominatim to geocode, or to Photon (photon.komoot.io) if Nominatim does not answer. The last query and the coordinates it found also sit in session storage on the device. |
 | Name | App Functionality | The name someone types on a review. Stored in Firebase Realtime Database (`where2p-e3170`, us-central1) and shown with the review. |
 | Other User Content | App Functionality | The rating and review text, same Firebase path. A report may include an optional reason (200 characters or fewer) under `reports/`. Clients cannot read reports. |
 | Product Interaction | Analytics | iOS only. Firebase Analytics on `where2p-e3170`: search method, restroom view, directions, and filter toggles, plus screen and session events. Not linked to a person. The website does not send these. |
@@ -222,7 +222,7 @@ Apple rejects apps that are just a website in a web view. This project is still 
 - `@capacitor/network` plus an offline bar. Search, location lookup, the directory, and reviews fail with a clear message when there is no connection.
 - `http` and `https` links to other sites open in the in-app browser instead of navigating the web view away from the app.
 - Firebase Analytics through `@capacitor-firebase/analytics`, without the advertising identifier. See section 10. The website build does not use it.
-- The web view is pinned to a mobile layout so the map and the search field behave like the phone site. Map tiles, Photon, Refuge Restrooms, and Firebase are loaded as subresources. `limitsNavigationsToAppBoundDomains` is left off so those hosts are not blocked.
+- The web view is pinned to a mobile layout so the map and the search field behave like the phone site. Map tiles, Nominatim, Photon, Refuge Restrooms, and Firebase are loaded as subresources. `limitsNavigationsToAppBoundDomains` is left off so those hosts are not blocked.
 
 If review rejects 4.2 anyway, more CSS will not fix it. The next step is a native screen (a SwiftUI list, for example) rather than another wrapper pass.
 
