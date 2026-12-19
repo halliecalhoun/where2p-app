@@ -49,6 +49,7 @@
   var hoursWatchdog = null;
   var nominatimNotBefore = 0;
   var codeHasText = {};
+  var reviewCounts = {};
   var filters = {
     accessible: false,
     unisex: false,
@@ -70,10 +71,35 @@
     } else {
       restoreOrLocate();
     }
+    bindChipRows();
+    syncChipRows();
+    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
+      document.fonts.ready.then(syncChipRows);
+    }
     window.addEventListener("resize", function () {
       if (map) {
         map.invalidateSize();
       }
+      syncChipRows();
+    });
+  }
+
+  function bindChipRows() {
+    document.querySelectorAll(".chip-row").forEach(function (row) {
+      row.addEventListener("scroll", syncChipRows, { passive: true });
+    });
+  }
+
+  function syncChipRows() {
+    document.querySelectorAll(".chip-fade").forEach(function (fade) {
+      var row = fade.querySelector(".chip-row");
+      if (!row) {
+        return;
+      }
+      var overflow = row.scrollWidth - row.clientWidth > 2;
+      var maxScroll = row.scrollWidth - row.clientWidth;
+      var atEnd = !overflow || row.scrollLeft >= maxScroll - 2;
+      fade.classList.toggle("can-scroll", overflow && !atEnd);
     });
   }
 
@@ -555,10 +581,10 @@
 
       var actions = document.createElement("div");
       actions.className = "card-actions";
-      actions.appendChild(namedAction("directions", "Directions", "Directions to " + name));
-      actions.appendChild(namedAction("code", "Door code", "Door code for " + name));
-      actions.appendChild(namedAction("reviews", "See reviews", "See reviews for " + name));
-      actions.appendChild(namedAction("add", "Add review", "Add a review for " + name));
+      actions.appendChild(cardToolbarButton("directions", "Directions", "Directions to " + name, true));
+      actions.appendChild(cardToolbarButton("code", "Door code", "Door code for " + name, false));
+      actions.appendChild(cardToolbarButton("reviews", reviewButtonLabel(id), "See reviews for " + name, false));
+      actions.appendChild(cardToolbarButton("add", "Add review", "Add a review for " + name, false));
       card.appendChild(actions);
       list.appendChild(card);
 
@@ -582,6 +608,8 @@
       setStatus("");
     }
     refreshCodeBadges(shown);
+    refreshReviewCounts(shown);
+    syncChipRows();
   }
 
   function showOrigin(lat, lng, title) {
@@ -695,6 +723,8 @@
         });
       }
       loadedReviews = { restroomId: id, entries: entries, helpful: helpful };
+      reviewCounts[String(id)] = entries.length;
+      paintReviewCount(id);
       renderLoadedReviews(false);
       if (!helpfulResult.ok && entries.length) {
         setReviewsStatus("Helpful counts couldn't load. You can still mark a review helpful.");
@@ -751,6 +781,13 @@
       document.getElementById("user-rating").value = "5";
       closeModal("review-modal");
       setStatus("Review saved for " + placeName + ".");
+      var savedId = String(activeReview.id);
+      if (Object.prototype.hasOwnProperty.call(reviewCounts, savedId)) {
+        reviewCounts[savedId] += 1;
+      } else {
+        reviewCounts[savedId] = 1;
+      }
+      paintReviewCount(savedId);
     }).catch(function () {
       error.textContent = "Couldn't save that review. Try again.";
     }).then(function () {
@@ -1205,6 +1242,93 @@
         if (codeHasText[key] !== true) {
           delete codeHasText[key];
         }
+      });
+    });
+  }
+
+  function actionIcon(name) {
+    var paths = {
+      directions: "M12 2.5l6.5 18-6.5-3.8L5.5 20.5 12 2.5z",
+      code: "M6 3h9a2 2 0 012 2v14H6V3zm6.2 8.2a1.3 1.3 0 110 2.6 1.3 1.3 0 010-2.6z",
+      reviews: "M4 4h16v11H8.2L4 19.2V4z",
+      add: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z"
+    };
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "card-action-icon");
+    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("d", paths[name] || paths.add);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function cardToolbarButton(action, label, accessibleName, primary) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = primary ? "card-action card-action-primary" : "card-action card-action-secondary";
+    button.setAttribute("data-action", action);
+    button.setAttribute("aria-label", accessibleName);
+    button.appendChild(actionIcon(action));
+    var text = document.createElement("span");
+    text.className = "card-action-label";
+    text.textContent = label;
+    button.appendChild(text);
+    return button;
+  }
+
+  function reviewButtonLabel(id) {
+    if (!Object.prototype.hasOwnProperty.call(reviewCounts, id) || !(reviewCounts[id] > 0)) {
+      return "Reviews";
+    }
+    return "Reviews " + reviewCounts[id];
+  }
+
+  function paintReviewCount(id) {
+    var cards = document.querySelectorAll(".restroom-card");
+    var key = String(id);
+    var card = null;
+    for (var i = 0; i < cards.length; i += 1) {
+      if (cards[i].getAttribute("data-id") === key) {
+        card = cards[i];
+        break;
+      }
+    }
+    if (!card) {
+      return;
+    }
+    var label = card.querySelector("[data-action='reviews'] .card-action-label");
+    var button = card.querySelector("[data-action='reviews']");
+    if (!label || !button) {
+      return;
+    }
+    label.textContent = reviewButtonLabel(key);
+    var name = card.getAttribute("data-name") || "this restroom";
+    button.setAttribute("aria-label", "See reviews for " + name + (Object.prototype.hasOwnProperty.call(reviewCounts, key) ? ", " + reviewCounts[key] + " reviews" : ""));
+  }
+
+  function refreshReviewCounts(places) {
+    if (!database) {
+      return;
+    }
+    (places || []).forEach(function (place) {
+      var key = String(place.id);
+      if (Object.prototype.hasOwnProperty.call(reviewCounts, key)) {
+        paintReviewCount(key);
+        return;
+      }
+      database.ref(reviewPath(key)).once("value").then(function (snapshot) {
+        var count = 0;
+        if (snapshot.exists()) {
+          snapshot.forEach(function () {
+            count += 1;
+          });
+        }
+        reviewCounts[key] = count;
+        paintReviewCount(key);
+      }).catch(function () {
+        delete reviewCounts[key];
       });
     });
   }
@@ -1741,6 +1865,7 @@
     button.setAttribute("aria-pressed", filters[key] ? "true" : "false");
     if (key === "open_now" || key === "hide_unknown") {
       syncOpenNowNote();
+      window.requestAnimationFrame(syncChipRows);
     }
     try {
       sessionStorage.setItem("where2p:filters", JSON.stringify(filters));

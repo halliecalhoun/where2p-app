@@ -150,9 +150,8 @@ a {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: var(--s-2);
-  /* Pull the last link's padding back so "Map" ends on the page edge. */
-  margin-right: calc(-1 * var(--s-2));
+  gap: var(--s-4);
+  margin: 0;
   white-space: nowrap;
 }
 
@@ -160,7 +159,7 @@ a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 var(--s-2);
+  padding: 0;
 }
 
 .offline-banner {
@@ -305,6 +304,21 @@ a {
   display: none;
 }
 
+.chip-fade {
+  position: relative;
+}
+
+.chip-fade.can-scroll::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 36px;
+  background: linear-gradient(to right, rgba(255, 255, 255, 0), #fff 72%);
+  pointer-events: none;
+}
+
 .suggestions span {
   flex: 0 0 auto;
   color: var(--muted);
@@ -377,13 +391,24 @@ a {
   scroll-margin-top: var(--header-h);
 }
 
+.results-heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-bottom: var(--s-4);
+}
+
 .results-heading h2 {
   margin: 0;
   font-size: 1.15rem;
 }
 
+.results-count,
+.hours-note {
+  margin: 0;
+}
+
 .results-count {
-  margin: var(--s-1) 0 var(--s-3);
   color: var(--muted);
 }
 
@@ -579,6 +604,63 @@ a {
 .badge-code {
   background: #efe6f6;
   color: var(--purple);
+}
+
+.restroom-card > .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--s-2);
+  margin: var(--s-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.restroom-card .card-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-1);
+  box-sizing: border-box;
+  min-height: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0 var(--s-3);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.restroom-card .card-action-primary {
+  flex: 1 1 100%;
+  border: 0;
+  background: var(--teal-dark);
+  color: #fff;
+}
+
+.restroom-card .card-action-primary:hover {
+  background: #004e5a;
+}
+
+.restroom-card .card-action-secondary {
+  flex: 1 1 30%;
+  min-width: 96px;
+  border: 1px solid #b7dbe1;
+  background: #e5f4f6;
+  color: var(--teal-dark);
+}
+
+.restroom-card .card-action-secondary:hover {
+  background: #d3eef2;
+}
+
+.card-action-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
 }
 
 .card-actions {
