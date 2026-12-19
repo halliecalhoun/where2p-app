@@ -344,3 +344,198 @@ describe("Realtime Database helpful vote rules", () => {
     }));
   });
 });
+
+const historyCode = {
+  text: "2580",
+  name: "Ada",
+  createdAt: 1730000000000,
+  works: 0,
+  fails: 0,
+  lastWorkAt: 0,
+  lastFailAt: 0,
+};
+
+describe("Realtime Database code history rules", () => {
+  it("creates a code and lets one vote add exactly 1", async () => {
+    const path = "codeHistory/refuge-42/-Ncode0000000000001";
+    await assertSucceeds(set(ref(database(), path), historyCode));
+    await assertSucceeds(set(ref(database(), path), {
+      ...historyCode,
+      works: 1,
+      lastWorkAt: historyCode.createdAt + 10,
+    }));
+    await assertSucceeds(set(ref(database(), path), {
+      ...historyCode,
+      works: 1,
+      lastWorkAt: historyCode.createdAt + 10,
+      fails: 1,
+      lastFailAt: historyCode.createdAt + 20,
+    }));
+    const snapshot = await assertSucceeds(get(ref(database(), "codeHistory/refuge-42")));
+    assert.equal(snapshot.child("-Ncode0000000000001").child("text").val(), "2580");
+    await assertFails(get(ref(database(), "codeHistory")));
+    await assertSucceeds(set(ref(database(), "codeHistory/user-Nabc1234567890/-Ncode2"), {
+      ...historyCode,
+      text: "#4321",
+    }));
+  });
+
+  it("rejects replacing text, deletes, jumps, links, and a non refuge or user path", async () => {
+    const path = "codeHistory/refuge-42/-Ncode0000000000001";
+    await assertSucceeds(set(ref(database(), path), historyCode));
+    await assertFails(set(ref(database(), path), {
+      ...historyCode,
+      text: "9999",
+    }));
+    await assertFails(remove(ref(database(), path)));
+    await assertFails(set(ref(database(), path), {
+      ...historyCode,
+      works: 2,
+      lastWorkAt: historyCode.createdAt + 5,
+    }));
+    await assertFails(set(ref(database(), path), {
+      ...historyCode,
+      text: "https://example.com",
+    }));
+    await assertFails(set(ref(database(), "codeHistory/other-42/-Ncode"), historyCode));
+    await assertFails(set(ref(database(), path), { ...historyCode, note: "extra" }));
+    await assertFails(get(ref(database(), "/")));
+  });
+
+  it("still allows the legacy single code path", async () => {
+    await assertSucceeds(set(ref(database(), "codes/refuge-42"), validCode));
+    await assertFails(set(ref(database(), "codes/user-Nabc1234567890"), validCode));
+  });
+});
+
+const userRestroom = {
+  name: "Library restroom",
+  address: "820 E St",
+  notes: "Downstairs",
+  latitude: 32.7157,
+  longitude: -117.1611,
+  createdAt: 1730000000000,
+  accessible: true,
+  unisex: true,
+  changing_table: false,
+  driver_friendly: true,
+};
+
+describe("Realtime Database community restroom rules", () => {
+  const path = "userRestrooms/9q5cs/user-Nlibrary0001";
+
+  it("creates a restroom and rejects updates, deletes, links, and bad coordinates", async () => {
+    await assertSucceeds(set(ref(database(), path), userRestroom));
+    const snapshot = await assertSucceeds(get(ref(database(), "userRestrooms/9q5cs")));
+    assert.equal(snapshot.child("user-Nlibrary0001").child("name").val(), "Library restroom");
+    await assertFails(get(ref(database(), "userRestrooms")));
+    await assertFails(set(ref(database(), path), { ...userRestroom, name: "Changed" }));
+    await assertFails(remove(ref(database(), path)));
+    await assertFails(set(ref(database(), "userRestrooms/9q5cs/user-Nother00001"), {
+      ...userRestroom,
+      name: "https://example.com",
+    }));
+    await assertFails(set(ref(database(), "userRestrooms/9q5cs/user-Nother00002"), {
+      ...userRestroom,
+      latitude: 120,
+    }));
+    await assertFails(set(ref(database(), "userRestrooms/9q5cs/user-Nother00003"), {
+      ...userRestroom,
+      notes: "www.example.com",
+    }));
+    await assertFails(set(ref(database(), "userRestrooms/9q5cs/refuge-42"), userRestroom));
+    await assertFails(set(ref(database(), "userRestrooms/BAD!!/user-Nother00004"), userRestroom));
+    await assertFails(set(ref(database(), "user-Nlibrary0001"), userRestroom));
+    await assertFails(get(ref(database(), "user-Nlibrary0001")));
+  });
+
+  it("stores reviews, helpful votes, and reports on the user prefix only", async () => {
+    const reviewPath = "userReviews/user-Nlibrary0001";
+    await assertSucceeds(set(push(ref(database(), reviewPath)), validReview));
+    await assertFails(set(push(ref(database(), reviewPath)), { ...validReview, timestamp: 1 }));
+    await assertFails(set(ref(database(), "user-Nlibrary0001"), { "-Nreview": validReview }));
+    await assertSucceeds(set(ref(database(), "userHelpful/user-Nlibrary0001/-Nreview1"), { count: 1 }));
+    await assertSucceeds(set(ref(database(), "userHelpful/user-Nlibrary0001/-Nreview1"), { count: 2 }));
+    await assertFails(set(ref(database(), "userHelpful/refuge-42/-Nreview1"), { count: 1 }));
+    await assertFails(set(ref(database(), "helpful/user-Nlibrary0001/-Nreview1"), { count: 1 }));
+    await assertSucceeds(set(push(ref(database(), "userReports")), {
+      restroomId: "user-Nlibrary0001",
+      reviewId: "door-code",
+      createdAt: 1730000000000,
+    }));
+    await assertFails(set(push(ref(database(), "reports")), {
+      restroomId: "user-Nlibrary0001",
+      reviewId: "door-code",
+      createdAt: 1730000000000,
+    }));
+    await assertFails(get(ref(database(), "userReports")));
+  });
+});
+
+describe("Realtime Database closure, cleanliness, and easy parking rules", () => {
+  it("counts closed and still-here votes by exactly 1", async () => {
+    const path = "closures/refuge-42";
+    await assertSucceeds(set(ref(database(), path), {
+      closed: 1,
+      here: 0,
+      lastClosedAt: 1730000000000,
+      lastHereAt: 0,
+    }));
+    await assertSucceeds(set(ref(database(), path), {
+      closed: 2,
+      here: 0,
+      lastClosedAt: 1730000001000,
+      lastHereAt: 0,
+    }));
+    await assertSucceeds(set(ref(database(), path), {
+      closed: 2,
+      here: 1,
+      lastClosedAt: 1730000001000,
+      lastHereAt: 1730000002000,
+    }));
+    await assertFails(set(ref(database(), path), {
+      closed: 4,
+      here: 1,
+      lastClosedAt: 1730000003000,
+      lastHereAt: 1730000002000,
+    }));
+    await assertFails(remove(ref(database(), path)));
+    await assertFails(get(ref(database(), "closures")));
+    await assertSucceeds(set(ref(database(), "closures/user-Nlibrary0001"), {
+      closed: 0,
+      here: 1,
+      lastClosedAt: 0,
+      lastHereAt: 1730000000000,
+    }));
+    await assertFails(set(ref(database(), "closures/other-42"), {
+      closed: 1,
+      here: 0,
+      lastClosedAt: 1730000000000,
+      lastHereAt: 0,
+    }));
+  });
+
+  it("stores a cleanliness sum that grows by one rating at a time", async () => {
+    const path = "cleanliness/refuge-42";
+    await assertSucceeds(set(ref(database(), path), { sum: 5, count: 1 }));
+    await assertSucceeds(set(ref(database(), path), { sum: 9, count: 2 }));
+    await assertFails(set(ref(database(), path), { sum: 15, count: 3 }));
+    await assertFails(set(ref(database(), path), { sum: 9, count: 2, name: "Ada" }));
+    await assertFails(set(ref(database(), "cleanliness/refuge-42"), { sum: 0, count: 1 }));
+    await assertFails(remove(ref(database(), path)));
+    await assertFails(get(ref(database(), "cleanliness")));
+    const snapshot = await assertSucceeds(get(ref(database(), path)));
+    assert.equal(snapshot.child("count").val(), 2);
+  });
+
+  it("lets easy parking start at 1 and then add 1", async () => {
+    const path = "easyParking/refuge-42";
+    await assertSucceeds(set(ref(database(), path), { count: 1 }));
+    await assertSucceeds(set(ref(database(), path), { count: 2 }));
+    await assertFails(set(ref(database(), path), { count: 4 }));
+    await assertFails(set(ref(database(), path), { count: 2, note: "wide" }));
+    await assertFails(remove(ref(database(), path)));
+    await assertFails(get(ref(database(), "easyParking")));
+    await assertSucceeds(set(ref(database(), "easyParking/user-Nlibrary0001"), { count: 1 }));
+  });
+});

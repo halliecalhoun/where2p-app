@@ -133,7 +133,7 @@
     return [DRESEL + region + "/interpreter", OVERPASS_FALLBACK];
   }
 
-  function buildOverpassQuery(places) {
+  function bboxFor(places) {
     var points = [];
     (places || []).forEach(function (place) {
       var lat = Number(place.latitude);
@@ -144,7 +144,7 @@
       points.push({ lat: lat, lng: lng });
     });
     if (!points.length) {
-      return "";
+      return null;
     }
     var south = points[0].lat;
     var north = points[0].lat;
@@ -159,15 +159,155 @@
     var midLat = (south + north) / 2;
     var latPad = BBOX_PAD / 111320;
     var lngPad = BBOX_PAD / (111320 * Math.max(0.2, Math.abs(Math.cos(toRadians(midLat)))));
-    south -= latPad;
-    north += latPad;
-    west -= lngPad;
-    east += lngPad;
+    return {
+      south: south - latPad,
+      west: west - lngPad,
+      north: north + latPad,
+      east: east + lngPad
+    };
+  }
+
+  function formatBbox(box) {
+    return box.south.toFixed(5) + "," + box.west.toFixed(5) + "," + box.north.toFixed(5) + "," + box.east.toFixed(5);
+  }
+
+  function buildOverpassQuery(places) {
+    var box = bboxFor(places);
+    if (!box) {
+      return "";
+    }
     return "[out:json][timeout:" + SERVER_TIMEOUT + "];\n" +
       "/* Where2P opening hours. One request per search. */\n" +
-      'nwr["opening_hours"](' +
-      south.toFixed(5) + "," + west.toFixed(5) + "," + north.toFixed(5) + "," + east.toFixed(5) +
+      'nwr["opening_hours"](' + formatBbox(box) + ");\nout tags center;";
+  }
+
+  // Fuel stations and truck stops that have toilets, plus 24/7 places with
+  // toilets, in the same box as the search results.
+  function buildDriverQuery(places) {
+    var box = bboxFor(places);
+    if (!box) {
+      return "";
+    }
+    var b = formatBbox(box);
+    return "[out:json][timeout:" + SERVER_TIMEOUT + "];\n" +
+      "/* Where2P driver-friendly restrooms. One request per search. */\n" +
+      "(\n" +
+      'nwr["amenity"="fuel"]["toilets"="yes"](' + b + ");\n" +
+      'nwr["amenity"="fuel"]["toilets:wheelchair"="yes"](' + b + ");\n" +
+      'nwr["amenity"="truck_stop"]["toilets"="yes"](' + b + ");\n" +
+      'nwr["highway"="services"]["toilets"="yes"](' + b + ");\n" +
+      'nwr["opening_hours"="24/7"]["toilets"="yes"](' + b + ");\n" +
+      'nwr["opening_hours"="24/7"]["amenity"="toilets"](' + b + ");\n" +
       ");\nout tags center;";
+  }
+
+  function isDriverTags(tags) {
+    if (!tags) {
+      return false;
+    }
+    var toilets = tags.toilets === "yes" || tags["toilets:wheelchair"] === "yes" || tags.amenity === "toilets";
+    if (!toilets) {
+      return false;
+    }
+    if (tags.amenity === "fuel" || tags.amenity === "truck_stop" || tags.highway === "services") {
+      return true;
+    }
+    return tags.opening_hours === "24/7";
+  }
+
+  function driverPlacesFromOverpass(data) {
+    var list = data && data.elements;
+    if (!Array.isArray(list)) {
+      return [];
+    }
+    var seen = {};
+    var places = [];
+    list.forEach(function (element) {
+      if (!element || !isDriverTags(element.tags)) {
+        return;
+      }
+      var tags = element.tags;
+      var center = element.center || {};
+      var lat = Number(element.lat != null ? element.lat : center.lat);
+      var lng = Number(element.lon != null ? element.lon : center.lon);
+      if (!isFinite(lat) || !isFinite(lng)) {
+        return;
+      }
+      var key = (element.type || "n") + "/" + element.id;
+      if (seen[key]) {
+        return;
+      }
+      seen[key] = true;
+      var house = tags["addr:housenumber"] || "";
+      var streetName = tags["addr:street"] || "";
+      var hours = tags.opening_hours ? String(tags.opening_hours) : "";
+      places.push({
+        id: "osm-" + (element.type || "n") + "-" + element.id,
+        name: tags.name || tags.brand || tags.operator || "Public restroom",
+        street: [house, streetName].filter(Boolean).join(" "),
+        city: tags["addr:city"] || "",
+        state: tags["addr:state"] || "",
+        latitude: lat,
+        longitude: lng,
+        accessible: tags["toilets:wheelchair"] === "yes",
+        unisex: tags.unisex === "yes",
+        changing_table: tags.changing_table === "yes",
+        driver_friendly: true,
+        comment: "",
+        directions: "",
+        openingHours: hours,
+        hoursMatchName: tags.name || tags.brand || "",
+        hoursSource: hours ? "osm" : "",
+        source: "osm"
+      });
+    });
+    return places;
+  }
+
+  function mergeExtraPlaces(primary, extras) {
+    var merged = (primary || []).map(function (place) {
+      return Object.assign({}, place);
+    });
+    (extras || []).forEach(function (extra) {
+      if (!extra || !isFinite(Number(extra.latitude)) || !isFinite(Number(extra.longitude))) {
+        return;
+      }
+      var match = null;
+      merged.forEach(function (existing) {
+        if (match) {
+          return;
+        }
+        var distance = metersBetween(
+          Number(existing.latitude),
+          Number(existing.longitude),
+          Number(extra.latitude),
+          Number(extra.longitude)
+        );
+        if (!isFinite(distance) || distance > 80) {
+          return;
+        }
+        var score = nameScore(existing.name, extra.name);
+        if (score >= 0.9 || distance <= 40) {
+          match = existing;
+        }
+      });
+      if (match) {
+        if (extra.driver_friendly === true) {
+          match.driver_friendly = true;
+        }
+        if (extra.easy_parking === true) {
+          match.easy_parking = true;
+        }
+        if (!match.openingHours && extra.openingHours && match.hoursSource !== "google") {
+          match.openingHours = extra.openingHours;
+          match.hoursMatchName = extra.hoursMatchName || extra.name || "";
+          match.hoursSource = extra.hoursSource || "osm";
+        }
+        return;
+      }
+      merged.push(Object.assign({}, extra));
+    });
+    return merged;
   }
 
   function overpassFailed(data) {
@@ -287,16 +427,183 @@
   function attachHours(places, elements) {
     var list = Array.isArray(elements) ? elements : [];
     return (places || []).map(function (place) {
+      if (place && place.hoursSource === "google" && (place.openingHours || place.googleOpenNow != null)) {
+        return Object.assign({}, place);
+      }
       var match = matchElement(place, list);
       var matchedName = "";
       if (match) {
         matchedName = match.name || match.brand || match.official_name || "";
       }
-      return Object.assign({}, place, {
-        openingHours: match ? match.opening_hours : "",
+      var opening = match ? match.opening_hours : (place && place.openingHours ? place.openingHours : "");
+      if (!match && place && place.hoursMatchName) {
+        matchedName = place.hoursMatchName;
+      }
+      var next = Object.assign({}, place, {
+        openingHours: opening,
         hoursMatchName: matchedName
       });
+      if (opening && next.hoursSource !== "google") {
+        next.hoursSource = "osm";
+      }
+      if (!opening) {
+        next.hoursSource = "";
+      }
+      return next;
     });
+  }
+
+  var PLACES_URL = "https://places.googleapis.com/v1/places:searchText";
+  var PLACES_FIELD_MASK = "places.displayName,places.location,places.regularOpeningHours,places.currentOpeningHours";
+  var PLACES_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
+  var OSM_DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+  function placesApiKey(config) {
+    var source = config;
+    if (!source && typeof globalThis !== "undefined") {
+      source = globalThis.WHERE2P_CONFIG;
+    }
+    var places = source && source.places;
+    var key = places && places.apiKey != null ? String(places.apiKey).trim() : "";
+    if (!key || key.indexOf("YOUR_") === 0) {
+      return "";
+    }
+    return key;
+  }
+
+  function placesCacheKey(place) {
+    return normalizeName(place && place.name) + "|" +
+      Number(place && place.latitude).toFixed(3) + "|" +
+      Number(place && place.longitude).toFixed(3);
+  }
+
+  function placesCacheFresh(savedAt, now) {
+    var age = Number(now) - Number(savedAt);
+    return isFinite(age) && age >= 0 && age < PLACES_CACHE_MS;
+  }
+
+  function shouldQueryPlaces(place) {
+    if (!place || isGenericRestroomName(place.name)) {
+      return false;
+    }
+    return isFinite(Number(place.latitude)) && isFinite(Number(place.longitude));
+  }
+
+  function placesSearchBody(place) {
+    return {
+      textQuery: String(place && place.name || "").trim(),
+      pageSize: 5,
+      locationBias: {
+        circle: {
+          center: {
+            latitude: Number(place.latitude),
+            longitude: Number(place.longitude)
+          },
+          radius: NAMED_RADIUS
+        }
+      }
+    };
+  }
+
+  function pad2(value) {
+    var number = Number(value) || 0;
+    return (number < 10 ? "0" : "") + number;
+  }
+
+  function googleHoursToOsm(hours) {
+    if (!hours || typeof hours !== "object") {
+      return "";
+    }
+    var descriptions = Array.isArray(hours.weekdayDescriptions) ? hours.weekdayDescriptions : [];
+    if (descriptions.length >= 7 && descriptions.every(function (line) {
+      return /open 24 hours/i.test(String(line));
+    })) {
+      return "24/7";
+    }
+    var periods = Array.isArray(hours.periods) ? hours.periods : [];
+    if (!periods.length) {
+      return "";
+    }
+    if (periods.length === 1 && periods[0] && periods[0].open && !periods[0].close) {
+      var only = periods[0].open;
+      if ((Number(only.hour) || 0) === 0 && (Number(only.minute) || 0) === 0) {
+        return "24/7";
+      }
+    }
+    var rules = [];
+    periods.forEach(function (period) {
+      if (!period || !period.open || period.open.day == null || !OSM_DAYS[period.open.day]) {
+        return;
+      }
+      var openDay = OSM_DAYS[period.open.day];
+      var openClock = pad2(period.open.hour) + ":" + pad2(period.open.minute);
+      if (!period.close) {
+        rules.push(openDay + " " + openClock + "-24:00");
+        return;
+      }
+      var closeClock = pad2(period.close.hour) + ":" + pad2(period.close.minute);
+      if ((Number(period.close.hour) || 0) === 0 && (Number(period.close.minute) || 0) === 0 && period.close.day !== period.open.day) {
+        closeClock = "24:00";
+      }
+      rules.push(openDay + " " + openClock + "-" + closeClock);
+    });
+    return rules.join("; ");
+  }
+
+  function googleDisplayName(result) {
+    if (!result || result.displayName == null) {
+      return "";
+    }
+    if (typeof result.displayName === "object") {
+      return result.displayName.text || "";
+    }
+    return String(result.displayName);
+  }
+
+  function matchGooglePlace(place, payload) {
+    var results = payload && Array.isArray(payload.places) ? payload.places : (Array.isArray(payload) ? payload : []);
+    var best = null;
+    var bestScore = 0;
+    var bestDistance = Infinity;
+    results.forEach(function (result) {
+      var loc = result && result.location;
+      if (!loc) {
+        return;
+      }
+      var lat = Number(loc.latitude);
+      var lng = Number(loc.longitude);
+      if (!isFinite(lat) || !isFinite(lng)) {
+        return;
+      }
+      var distance = metersBetween(Number(place.latitude), Number(place.longitude), lat, lng);
+      if (distance > NAMED_RADIUS) {
+        return;
+      }
+      var score = nameScore(place.name, googleDisplayName(result));
+      if (score < 0.9) {
+        return;
+      }
+      if (score > bestScore || (score === bestScore && distance < bestDistance)) {
+        best = result;
+        bestScore = score;
+        bestDistance = distance;
+      }
+    });
+    if (!best) {
+      return null;
+    }
+    var hoursObj = best.currentOpeningHours || best.regularOpeningHours || null;
+    var detail = "";
+    if (hoursObj && Array.isArray(hoursObj.weekdayDescriptions)) {
+      detail = hoursObj.weekdayDescriptions.filter(Boolean).join("\n");
+    }
+    return {
+      openingHours: googleHoursToOsm(hoursObj),
+      hoursDetail: detail,
+      hoursMatchName: googleDisplayName(best),
+      hoursSource: "google",
+      googleOpenNow: hoursObj && typeof hoursObj.openNow === "boolean" ? hoursObj.openNow : null
+    };
   }
 
   function timeZone(lat, lng) {
@@ -489,6 +796,12 @@
     if (filters.changing_table && !flags.changing_table) {
       return false;
     }
+    if (filters.driver_friendly && place.driver_friendly !== true) {
+      return false;
+    }
+    if (filters.saved && place.saved !== true) {
+      return false;
+    }
     if (filters.open_now) {
       var info = describe(
         place.openingHours,
@@ -528,6 +841,12 @@
     if (filters.changing_table) {
       amenity.push("changing table");
     }
+    if (filters.driver_friendly) {
+      amenity.push("driver friendly");
+    }
+    if (filters.saved && !amenity.length && !filters.open_now) {
+      return "No saved restrooms on this device yet. Tap the heart on a listing to keep it here.";
+    }
     if (filters.open_now && !amenity.length) {
       if (filters.hide_unknown) {
         return "Nothing near " + where + " is confirmed open right now. Turn off Hide unknown hours to include places without hours.";
@@ -554,6 +873,10 @@
     SERVER_TIMEOUT: SERVER_TIMEOUT,
     CLIENT_TIMEOUT_MS: CLIENT_TIMEOUT_MS,
     buildOverpassQuery: buildOverpassQuery,
+    buildDriverQuery: buildDriverQuery,
+    driverPlacesFromOverpass: driverPlacesFromOverpass,
+    mergeExtraPlaces: mergeExtraPlaces,
+    isDriverTags: isDriverTags,
     overpassFailed: overpassFailed,
     overpassOk: overpassOk,
     hoursCacheable: hoursCacheable,
@@ -567,6 +890,16 @@
     emptyMessage: emptyMessage,
     metersBetween: metersBetween,
     timeZone: timeZone,
-    nameScore: nameScore
+    nameScore: nameScore,
+    PLACES_URL: PLACES_URL,
+    PLACES_FIELD_MASK: PLACES_FIELD_MASK,
+    PLACES_CACHE_MS: PLACES_CACHE_MS,
+    placesApiKey: placesApiKey,
+    placesCacheKey: placesCacheKey,
+    placesCacheFresh: placesCacheFresh,
+    shouldQueryPlaces: shouldQueryPlaces,
+    placesSearchBody: placesSearchBody,
+    googleHoursToOsm: googleHoursToOsm,
+    matchGooglePlace: matchGooglePlace
   };
 });

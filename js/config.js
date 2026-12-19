@@ -12,5 +12,11 @@ window.WHERE2P_CONFIG = {
     messagingSenderId: "203792152294",
     appId: "1:203792152294:web:56e130f89eb94bf43eed27",
     measurementId: "G-XK50KSCZDJ"
+  },
+  // Places API (New) key. Empty here on purpose. A real key belongs in
+  // gitignored js/config.local.js, copied from js/config.local.example.js.
+  // With no key, hours stay on OpenStreetMap.
+  places: {
+    apiKey: ""
   }
 };

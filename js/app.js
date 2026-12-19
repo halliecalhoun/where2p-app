@@ -21,6 +21,12 @@
   var REVIEW_VOTES_KEY = "where2p:review-votes";
   var REVIEW_VOTE_AT_KEY = "where2p:review-vote-at";
   var AUTHOR_NAME_KEY = "where2p:author-name";
+  var SAVED_KEY = "where2p:saved";
+  var CLOSURE_VOTES_KEY = "where2p:closure-votes";
+  var CLEAN_RATINGS_KEY = "where2p:clean-ratings";
+  var EASY_PARKING_KEY = "where2p:easy-parking";
+  var ADD_AT_KEY = "where2p:restroom-add-at";
+  var PLACES_CACHE_KEY = "where2p:places-hours";
 
   var map = null;
   var restroomLayer = null;
@@ -50,12 +56,23 @@
   var nominatimNotBefore = 0;
   var codeHasText = {};
   var reviewCounts = {};
+  var closureById = {};
+  var cleanlinessById = {};
+  var parkingById = {};
+  var savedIds = {};
+  var pinning = false;
+  var pinPoint = null;
+  var pinMarker = null;
+  var placesQueue = 0;
+  var statsToken = 0;
   var filters = {
     accessible: false,
     unisex: false,
     changing_table: false,
     open_now: false,
-    hide_unknown: false
+    hide_unknown: false,
+    driver_friendly: false,
+    saved: false
   };
 
   function init() {
@@ -71,6 +88,7 @@
     } else {
       restoreOrLocate();
     }
+    rebuildSavedIds();
     bindChipRows();
     syncChipRows();
     if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
@@ -176,6 +194,12 @@
       iconAnchor: [9, 9],
       popupAnchor: [0, -10]
     });
+    map.on("click", function (event) {
+      if (!pinning || !event || !event.latlng) {
+        return;
+      }
+      setPin(event.latlng.lat, event.latlng.lng);
+    });
   }
 
   function initFirebase() {
@@ -192,6 +216,9 @@
         firebase.initializeApp(config);
       }
       database = firebase.database();
+      if (window.WHERE2P_CONFIG && window.WHERE2P_CONFIG.useEmulator && typeof database.useEmulator === "function") {
+        database.useEmulator("127.0.0.1", 9000);
+      }
     } catch (error) {
       database = null;
     }
@@ -242,6 +269,18 @@
         openDetails(id, true);
         return;
       }
+      if (event.target.closest("[data-action='save']")) {
+        toggleSavedPlace(id);
+        return;
+      }
+      if (event.target.closest("[data-action='more']")) {
+        toggleCardMenu(card);
+        return;
+      }
+      if (event.target.closest(".card-menu")) {
+        onCardMenu(event, id, card);
+        return;
+      }
       openDetails(id);
     });
 
@@ -265,6 +304,15 @@
     }
     loadFilters();
     bindDoorCode();
+    document.getElementById("add-restroom").addEventListener("click", openAddRestroom);
+    document.getElementById("add-form").addEventListener("submit", submitAddRestroom);
+    document.getElementById("add-pin").addEventListener("click", beginPin);
+    document.getElementById("pin-cancel").addEventListener("click", cancelPin);
+    document.addEventListener("click", function (event) {
+      if (!event.target.closest(".card-menu") && !event.target.closest("[data-action='more']")) {
+        closeCardMenus();
+      }
+    });
 
     document.getElementById("review-form").addEventListener("submit", submitReview);
     document.getElementById("reviews-list").addEventListener("click", onReviewClick);
@@ -290,6 +338,7 @@
         closeModal("review-modal");
         closeModal("reviews-modal");
         closeModal("details-modal");
+        closeModal("add-modal");
       }
     });
   }
@@ -468,26 +517,48 @@
         return a.distanceMiles - b.distanceMiles;
       });
 
-      currentPlaces = dedupe(cleaned).map(function (place) {
-        var copy = Object.assign({}, place);
-        delete copy.openingHours;
-        copy.hoursMatchName = "";
-        var flags = window.Where2PHours && window.Where2PHours.amenityFlags(place);
-        if (flags) {
-          copy.accessible = flags.accessible;
-          copy.unisex = flags.unisex;
-          copy.changing_table = flags.changing_table;
-        } else {
-          copy.accessible = place.accessible === true;
-          copy.unisex = place.unisex === true;
-          copy.changing_table = place.changing_table === true;
+      return Promise.all([
+        fetchDriverPlaces(cleaned),
+        fetchCommunityPlaces(lat, lng, cleaned)
+      ]).then(function (extras) {
+        if (id !== requestId) {
+          setBusy(false, id);
+          return;
         }
-        return copy;
+        var hoursApi = window.Where2PHours;
+        var merged = hoursApi
+          ? hoursApi.mergeExtraPlaces(dedupe(cleaned), (extras[0] || []).concat(extras[1] || []))
+          : dedupe(cleaned).concat(extras[0] || [], extras[1] || []);
+        currentPlaces = merged.map(function (place) {
+          var copy = Object.assign({}, place);
+          copy.distanceMiles = milesBetween(lat, lng, Number(place.latitude), Number(place.longitude));
+          if (copy.source !== "osm") {
+            delete copy.openingHours;
+            copy.hoursMatchName = "";
+            if (copy.hoursSource !== "google") {
+              copy.hoursSource = "";
+            }
+          }
+          var flags = window.Where2PHours && window.Where2PHours.amenityFlags(place);
+          if (flags) {
+            copy.accessible = flags.accessible;
+            copy.unisex = flags.unisex;
+            copy.changing_table = flags.changing_table;
+          } else {
+            copy.accessible = place.accessible === true;
+            copy.unisex = place.unisex === true;
+            copy.changing_table = place.changing_table === true;
+          }
+          return copy;
+        }).sort(function (a, b) {
+          return a.distanceMiles - b.distanceMiles;
+        });
+        currentLabel = label;
+        renderRestrooms(placesForView(), label, true);
+        setBusy(false, id);
+        loadHours(currentPlaces, id);
+        loadGoogleHours(placesForView(), id);
       });
-      currentLabel = label;
-      renderRestrooms(currentPlaces, label, true);
-      setBusy(false, id);
-      loadHours(currentPlaces, id);
     }).catch(function () {
       if (id !== requestId) {
         setBusy(false, id);
@@ -509,6 +580,9 @@
       }
       return hoursApi.matchesFilters(place, filters, new Date());
     });
+    if (window.Where2PCommunity) {
+      shown = window.Where2PCommunity.sortPlaces(shown);
+    }
     list.replaceChildren();
     markerById = {};
     if (restroomLayer) {
@@ -517,8 +591,10 @@
 
     if (!places.length) {
       count.textContent = hoursApi ? hoursApi.countText(0, 0, where) : "0 restrooms near " + where;
-      setListMessage("No restrooms found near " + where + ".");
-      if (refit !== false) {
+      setListMessage(filters.saved && hoursApi
+        ? hoursApi.emptyMessage(where, filters)
+        : "No restrooms found near " + where + ".");
+      if (refit === true) {
         fitMap();
       }
       setStatus("");
@@ -533,7 +609,7 @@
       setListMessage(hoursApi
         ? hoursApi.emptyMessage(where, filters)
         : "No restrooms match these filters near " + where + ".");
-      if (refit !== false) {
+      if (refit === true) {
         fitMap();
       }
       setStatus("");
@@ -551,11 +627,16 @@
       card.setAttribute("data-id", id);
       card.setAttribute("data-name", name);
 
+      var heading = document.createElement("div");
+      heading.className = "card-heading";
       var title = document.createElement("button");
       title.type = "button";
       title.className = "card-title";
       title.textContent = name;
-      card.appendChild(title);
+      heading.appendChild(title);
+      heading.appendChild(heartButton(place));
+      heading.appendChild(moreButton(name));
+      card.appendChild(heading);
 
       if (address) {
         card.appendChild(paragraph("address", address));
@@ -564,6 +645,10 @@
         card.appendChild(paragraph("distance", distance + " away"));
       }
       card.appendChild(paragraph("hours hours-" + hours.state, hours.summary));
+      var source = hoursSourceLine(place, hours);
+      if (source) {
+        card.appendChild(source);
+      }
 
       var badges = badgesFor(place);
       if (codeHasText[id] === true) {
@@ -574,11 +659,15 @@
         card.appendChild(badges);
       }
 
+      if (place.cleanLabel) {
+        card.appendChild(paragraph("clean-summary", place.cleanLabel));
+      }
       var note = noteFor(place);
       if (note) {
         card.appendChild(note);
       }
 
+      card.appendChild(cardMenu(place));
       var actions = document.createElement("div");
       actions.className = "card-actions";
       actions.appendChild(cardToolbarButton("directions", "Directions", "Directions to " + name, true));
@@ -603,12 +692,15 @@
       }
     });
 
-    if (refit !== false) {
+    if (refit === true) {
       fitMap();
       setStatus("");
     }
     refreshCodeBadges(shown);
     refreshReviewCounts(shown);
+    if (refit !== "quiet") {
+      refreshPlaceStats(shown);
+    }
     syncChipRows();
   }
 
@@ -771,11 +863,16 @@
 
     var button = event.target.querySelector("button[type='submit']");
     button.disabled = true;
+    var easyParking = document.getElementById("easy-parking") && document.getElementById("easy-parking").checked;
+    var reviewedId = activeReview.id;
     database.ref(reviewPath(activeReview.id)).push({
       name: name.slice(0, 80),
       rating: rating,
       review: review.slice(0, 1000)
     }).then(function () {
+      if (easyParking) {
+        maybeAddEasyParking(reviewedId);
+      }
       var placeName = activeReview.name;
       document.getElementById("review-form").reset();
       document.getElementById("user-rating").value = "5";
@@ -795,12 +892,27 @@
     });
   }
 
-  function reviewPath(id) {
+  function recordKey(id) {
+    if (window.Where2PCommunity) {
+      return window.Where2PCommunity.recordKey(id);
+    }
     return "refuge-" + String(id).replace(/[.#$\[\]]/g, "_");
   }
 
+  function reviewPath(id) {
+    var key = recordKey(id);
+    if (key.indexOf("user-") === 0) {
+      return "userReviews/" + key;
+    }
+    return key;
+  }
+
   function helpfulPath(id) {
-    return "helpful/" + reviewPath(id);
+    var key = recordKey(id);
+    if (key.indexOf("user-") === 0) {
+      return "userHelpful/" + key;
+    }
+    return "helpful/" + key;
   }
 
   function openModal(id) {
@@ -1143,6 +1255,18 @@
 
   function badgesFor(place) {
     var labels = amenityLabelsFor(place);
+    if (place && place.driver_friendly === true) {
+      labels.push("Driver friendly");
+    }
+    if (place && place.easy_parking === true) {
+      labels.push("Easy parking");
+    }
+    if (place && place.source === "community") {
+      labels.push("Added by the community");
+    }
+    if (place && place.reportedClosed) {
+      labels.push("Reported closed");
+    }
     if (!labels.length) {
       return null;
     }
@@ -1151,6 +1275,12 @@
     labels.forEach(function (label) {
       var badge = document.createElement("span");
       badge.className = "badge";
+      if (label === "Reported closed") {
+        badge.className += " badge-closed";
+      }
+      if (label === "Added by the community") {
+        badge.className += " badge-community";
+      }
       badge.textContent = label;
       wrap.appendChild(badge);
     });
@@ -1219,22 +1349,48 @@
   }
 
   function refreshCodeBadges(places) {
-    if (!database) {
-      return;
-    }
     (places || []).forEach(function (place) {
       var key = String(place.id);
       if (Object.prototype.hasOwnProperty.call(codeHasText, key)) {
         return;
       }
+      var placeNotes = [place.comment, place.directions].filter(Boolean).join("\n");
+      if (window.Where2PCodes && window.Where2PCodes.codesFromNotes(placeNotes).length) {
+        codeHasText[key] = true;
+        paintCodeBadge(key);
+        return;
+      }
+      if (!database) {
+        return;
+      }
       codeHasText[key] = null;
-      database.ref(codePath(key)).once("value").then(function (snapshot) {
+      Promise.all([
+        database.ref(codePath(key)).once("value").then(function (snapshot) {
+          return snapshot;
+        }, function () {
+          return null;
+        }),
+        database.ref(codeHistoryPath(key)).once("value").then(function (snapshot) {
+          return snapshot;
+        }, function () {
+          return null;
+        })
+      ]).then(function (results) {
         if (codeHasText[key] === true) {
           paintCodeBadge(key);
           return;
         }
-        var data = snapshot.exists() ? snapshot.val() : null;
-        codeHasText[key] = !!(data && data.text);
+        var legacy = results[0] && results[0].exists() ? results[0].val() : null;
+        var history = false;
+        if (results[1] && results[1].exists()) {
+          results[1].forEach(function (child) {
+            var data = child.val();
+            if (data && data.text) {
+              history = true;
+            }
+          });
+        }
+        codeHasText[key] = !!(legacy && legacy.text) || history;
         if (codeHasText[key]) {
           paintCodeBadge(key);
         }
@@ -1504,8 +1660,9 @@
   }
 
   function writeReport(restroomId, reviewId, reason, notices) {
+    var key = recordKey(restroomId);
     var record = {
-      restroomId: reviewPath(restroomId),
+      restroomId: key,
       reviewId: String(reviewId),
       createdAt: Date.now()
     };
@@ -1530,7 +1687,8 @@
       show(hidden);
       return;
     }
-    database.ref("reports").push(record).then(function () {
+    var reportRoot = key.indexOf("user-") === 0 ? "userReports" : "reports";
+    database.ref(reportRoot).push(record).then(function () {
       show(sent);
     }).catch(function () {
       show(hidden);
@@ -1805,6 +1963,11 @@
     var review = document.getElementById("review-modal");
     var reviews = document.getElementById("reviews-modal");
     var details = document.getElementById("details-modal");
+    var add = document.getElementById("add-modal");
+    if (add && !add.hidden) {
+      trackScreen("add_restroom");
+      return;
+    }
     if (review && !review.hidden) {
       trackScreen("add_review");
       return;
@@ -1847,9 +2010,12 @@
       return;
     }
     note.hidden = !filters.open_now;
+    var placesKey = window.Where2PHours && window.Where2PHours.placesApiKey();
     note.textContent = filters.hide_unknown
       ? "Only places confirmed open are shown."
-      : "Unknown hours stay visible. Many listings have no hours in OpenStreetMap.";
+      : (placesKey
+        ? "Unknown hours stay visible. Hours come from Google when a place matches, and from OpenStreetMap otherwise."
+        : "Unknown hours stay visible. Many listings have no hours in OpenStreetMap.");
   }
 
   function onFilterClick(event) {
@@ -1876,22 +2042,38 @@
       filter_name: key,
       enabled: filters[key] ? "true" : "false"
     });
-    if (currentPlaces.length) {
-      renderRestrooms(currentPlaces, currentLabel, true);
+    if (currentPlaces.length || filters.saved) {
+      renderRestrooms(placesForView(), currentLabel, true);
       refreshOpenDetails();
+      loadGoogleHours(placesForView(), requestId);
     }
   }
 
   function hoursFor(place) {
     if (!window.Where2PHours) {
-      return { state: "unknown", summary: "Hours unknown", detail: "Hours unknown." };
+      return { state: "unknown", summary: "Hours unknown", detail: "Hours unknown.", source: "" };
     }
-    return window.Where2PHours.describe(
+    if (place && place.hoursSource === "google" && !place.openingHours && typeof place.googleOpenNow === "boolean") {
+      var openNow = place.googleOpenNow;
+      return {
+        state: openNow ? "open" : "closed",
+        summary: openNow ? "Open now" : "Closed",
+        detail: place.hoursDetail || (openNow ? "Open now." : "Closed."),
+        open: openNow,
+        source: "google"
+      };
+    }
+    var info = window.Where2PHours.describe(
       place.openingHours,
       new Date(),
       place.latitude,
       place.longitude
     );
+    if (place && place.hoursSource === "google" && place.hoursDetail) {
+      info.detail = place.hoursDetail;
+    }
+    info.source = place && place.hoursSource ? place.hoursSource : (place && place.openingHours ? "osm" : "");
+    return info;
   }
 
   function findPlace(id) {
@@ -1981,8 +2163,9 @@
     if (hours.detail && hours.detail !== hours.summary) {
       body.appendChild(paragraph("hours-detail", hours.detail));
     }
-    if (place.hoursMatchName) {
-      body.appendChild(paragraph("hours-source", "Hours matched to " + place.hoursMatchName + " on OpenStreetMap."));
+    var source = hoursSourceLine(place, hours);
+    if (source) {
+      body.appendChild(source);
     }
     var badges = badgesFor(place);
     if (badges) {
@@ -2135,8 +2318,9 @@
         return Object.assign({}, place, { openingHours: "", hoursMatchName: "" });
       });
     }
-    renderRestrooms(currentPlaces, currentLabel, !!filters.open_now);
+    renderRestrooms(placesForView(), currentLabel, filters.open_now === true);
     refreshOpenDetails();
+    loadGoogleHours(placesForView(), id);
   }
 
   function fetchOverpass(endpoints, query, signal) {
@@ -2290,27 +2474,41 @@
   }
 
   function codePath(id) {
-    return "codes/" + reviewPath(id);
+    return "codes/" + recordKey(id);
+  }
+
+  function codeHistoryPath(id) {
+    return "codeHistory/" + recordKey(id);
   }
 
   function loadDoorCode(id) {
-    currentCode = { restroomId: String(id), data: null, status: "loading" };
+    var notes = noteCodeEntries(id);
+    currentCode = { restroomId: String(id), entries: notes, status: database ? "loading" : (notes.length ? "ready" : "unavailable") };
     codeViewedKey = "";
     setCodeError("");
     renderDoorCode();
     if (!database) {
-      currentCode.status = "unavailable";
-      renderDoorCode();
       return;
     }
     var requested = String(id);
-    database.ref(codePath(id)).once("value").then(function (snapshot) {
+    Promise.all([
+      database.ref(codePath(id)).once("value").then(function (snapshot) {
+        return snapshot;
+      }, function () {
+        return null;
+      }),
+      database.ref(codeHistoryPath(id)).once("value").then(function (snapshot) {
+        return snapshot;
+      }, function () {
+        return null;
+      })
+    ]).then(function (results) {
       if (!currentCode || currentCode.restroomId !== requested) {
         return;
       }
-      currentCode.data = snapshot.exists() ? snapshot.val() : null;
+      currentCode.entries = combineCodeEntries(requested, results[0], results[1]);
       currentCode.status = "ready";
-      if (currentCode.data && currentCode.data.text) {
+      if (currentCode.entries.length) {
         codeHasText[requested] = true;
         paintCodeBadge(requested);
       }
@@ -2319,7 +2517,8 @@
       if (!currentCode || currentCode.restroomId !== requested) {
         return;
       }
-      currentCode.status = "unavailable";
+      currentCode.entries = noteCodeEntries(requested);
+      currentCode.status = currentCode.entries.length ? "ready" : "unavailable";
       renderDoorCode();
     });
   }
@@ -2334,7 +2533,7 @@
       return;
     }
     var codes = window.Where2PCodes;
-    if (currentCode.status === "loading") {
+    if (currentCode.status === "loading" && !(currentCode.entries && currentCode.entries.length)) {
       box.appendChild(paragraph("code-meta", "Loading code…"));
       return;
     }
@@ -2344,44 +2543,61 @@
         : "You're offline, so the door code can't load."));
       return;
     }
-    var data = currentCode.data;
-    if (!data || !data.text) {
+    var entries = currentCode.entries || [];
+    if (!entries.length) {
       box.appendChild(paragraph("code-meta", "No code yet."));
       return;
     }
-    if (doorCodeHidden(currentCode.restroomId, data)) {
+    var visible = entries.filter(function (entry) {
+      return !doorCodeHidden(currentCode.restroomId, entry);
+    });
+    if (!visible.length) {
       box.appendChild(paragraph("code-hidden", "This code is hidden on this device."));
       return;
     }
-    var viewKey = codes.hiddenKey(reviewPath(currentCode.restroomId), data.updatedAt);
-    if (codeViewedKey !== viewKey) {
-      codeViewedKey = viewKey;
+    if (codeViewedKey !== currentCode.restroomId) {
+      codeViewedKey = currentCode.restroomId;
       track("code_view", { restroom_id: currentCode.restroomId });
     }
+    visible.forEach(function (entry) {
+      box.appendChild(codeCard(entry));
+    });
+  }
+
+  function codeCard(entry) {
+    var codes = window.Where2PCodes;
     var card = document.createElement("div");
     card.className = "code-card";
-    if (codes.isStale(data, Date.now())) {
+    card.setAttribute("data-code-id", String(entry.id));
+    if (codes.isStale(entry, Date.now())) {
       card.classList.add("is-stale");
     }
     var value = document.createElement("p");
     value.className = "code-value";
-    value.textContent = data.text;
+    value.textContent = entry.text;
     card.appendChild(value);
-    var when = codes.relativeTime(data.updatedAt, Date.now());
+    var when = entry.createdAt ? codes.relativeTime(entry.createdAt, Date.now()) : "";
     var meta = document.createElement("p");
     meta.className = "code-meta";
-    meta.textContent = "Updated " + (when || "recently") + (data.name ? " by " + data.name : "") + ".";
+    var bits = [entry.label || codes.codeLabel(entry)];
+    if (when) {
+      bits.push("Updated " + when);
+    }
+    if (entry.name && !entry.fromNotes) {
+      bits.push("by " + entry.name);
+    }
+    meta.textContent = bits.filter(Boolean).join(" · ") + ".";
     card.appendChild(meta);
     if (card.classList.contains("is-stale")) {
       card.appendChild(paragraph("code-stale", "People say this didn't work recently."));
     }
     var votes = document.createElement("div");
     votes.className = "code-votes";
-    var works = actionButton("code-works", "Still works (" + countLabel(data.works) + ")");
-    var fails = actionButton("code-fails", "Didn't work (" + countLabel(data.fails) + ")");
+    var works = actionButton("code-works", "Still works (" + countLabel(entry.works) + ")");
+    var fails = actionButton("code-fails", "Didn't work (" + countLabel(entry.fails) + ")");
     works.className = "button";
     fails.className = "button button-secondary";
-    var prior = localCodeVote(currentCode.restroomId, data.updatedAt);
+    var prior = localCodeVote(currentCode.restroomId, entry);
     if (prior) {
       works.disabled = true;
       fails.disabled = true;
@@ -2395,18 +2611,17 @@
         : "You said this didn't work."));
     }
     var actions = document.createElement("div");
-    actions.className = "card-actions";
-    actions.id = "code-actions";
+    actions.className = "card-actions code-actions";
     var report = actionButton("code-report", "Report");
     report.setAttribute("aria-label", "Report this door code");
     actions.appendChild(report);
-    if (data.name) {
+    if (entry.name && !entry.fromNotes) {
       var block = actionButton("code-block", "Block name");
-      block.setAttribute("aria-label", "Block " + data.name);
+      block.setAttribute("aria-label", "Block " + entry.name);
       actions.appendChild(block);
     }
     card.appendChild(actions);
-    box.appendChild(card);
+    return card;
   }
 
   function countLabel(value) {
@@ -2414,16 +2629,110 @@
     return isFinite(count) && count > 0 ? String(count) : "0";
   }
 
-  function doorCodeHidden(restroomId, data) {
-    if (!data) {
+  function codeHideId(entry) {
+    if (!entry) {
+      return "";
+    }
+    if (entry.legacy) {
+      return String(entry.updatedAt);
+    }
+    return String(entry.id);
+  }
+
+  function doorCodeHidden(restroomId, entry) {
+    if (!entry) {
       return false;
     }
-    var key = window.Where2PCodes.hiddenKey(reviewPath(restroomId), data.updatedAt);
+    var key = window.Where2PCodes.hiddenKey(recordKey(restroomId), codeHideId(entry));
     if (hiddenCodeKeys.indexOf(key) !== -1) {
       return true;
     }
-    var normalized = normalizeName(data.name);
+    var normalized = normalizeName(entry.name);
     return !!normalized && blockedNames.indexOf(normalized) !== -1;
+  }
+
+  function noteCodeEntries(id) {
+    var place = findPlace(id);
+    var codes = window.Where2PCodes;
+    if (!place || !codes) {
+      return [];
+    }
+    var text = [place.comment, place.directions].filter(Boolean).join("\n");
+    return codes.codesFromNotes(text).map(function (value) {
+      return {
+        id: "note-" + codes.normalizeCodeText(value),
+        text: value,
+        name: "",
+        createdAt: 0,
+        works: 0,
+        fails: 0,
+        lastWorkAt: 0,
+        lastFailAt: 0,
+        fromNotes: true,
+        stored: false
+      };
+    });
+  }
+
+  function combineCodeEntries(id, legacySnap, historySnap) {
+    var codes = window.Where2PCodes;
+    var list = [];
+    var seen = {};
+    if (historySnap && historySnap.exists()) {
+      historySnap.forEach(function (child) {
+        var data = child.val();
+        if (!data || !data.text || !child.key) {
+          return;
+        }
+        seen[codes.normalizeCodeText(data.text)] = true;
+        list.push({
+          id: child.key,
+          text: data.text,
+          name: data.name || "",
+          createdAt: Number(data.createdAt) || 0,
+          works: Number(data.works) || 0,
+          fails: Number(data.fails) || 0,
+          lastWorkAt: Number(data.lastWorkAt) || 0,
+          lastFailAt: Number(data.lastFailAt) || 0,
+          stored: true
+        });
+      });
+    }
+    if (legacySnap && legacySnap.exists()) {
+      var legacy = legacySnap.val();
+      if (legacy && legacy.text && !seen[codes.normalizeCodeText(legacy.text)]) {
+        seen[codes.normalizeCodeText(legacy.text)] = true;
+        list.push({
+          id: "legacy-" + legacy.updatedAt,
+          text: legacy.text,
+          name: legacy.name || "",
+          createdAt: Number(legacy.updatedAt) || 0,
+          updatedAt: Number(legacy.updatedAt) || 0,
+          works: Number(legacy.works) || 0,
+          fails: Number(legacy.fails) || 0,
+          lastWorkAt: Number(legacy.lastWorkAt) || 0,
+          lastFailAt: Number(legacy.lastFailAt) || 0,
+          legacy: true,
+          stored: true
+        });
+      }
+    }
+    noteCodeEntries(id).forEach(function (entry) {
+      if (!seen[codes.normalizeCodeText(entry.text)]) {
+        list.push(entry);
+      }
+    });
+    return codes.orderCodes(list);
+  }
+
+  function findCodeEntry(codeId) {
+    var entries = currentCode && currentCode.entries || [];
+    for (var i = 0; i < entries.length; i += 1) {
+      if (String(entries[i].id) === String(codeId)) {
+        return entries[i];
+      }
+    }
+    return null;
   }
 
   function submitDoorCode(event) {
@@ -2448,20 +2757,27 @@
       return;
     }
     var submits = readJsonObject(CODE_SUBMITS_KEY);
-    var pathKey = reviewPath(detailsId);
+    var pathKey = recordKey(detailsId);
     if (Date.now() - (Number(submits[pathKey]) || 0) < codes.SUBMIT_WAIT_MS) {
       error.textContent = "Wait a moment before saving another code here.";
       return;
     }
-    var record = codes.newCode(
+    var record = codes.newHistory(
       document.getElementById("code-text").value,
       document.getElementById("code-name").value,
       Date.now()
     );
+    var duplicate = (currentCode && currentCode.entries || []).some(function (entry) {
+      return codes.normalizeCodeText(entry.text) === codes.normalizeCodeText(record.text);
+    });
+    if (duplicate) {
+      error.textContent = "That code is already listed. You can vote on it.";
+      return;
+    }
     var button = event.target.querySelector("button[type='submit']");
     button.disabled = true;
     var requested = detailsId;
-    database.ref(codePath(requested)).set(record).then(function () {
+    database.ref(codeHistoryPath(requested)).push().set(record).then(function () {
       submits[pathKey] = Date.now();
       writeJsonObject(CODE_SUBMITS_KEY, submits);
       try {
@@ -2471,16 +2787,11 @@
       }
       document.getElementById("code-text").value = "";
       error.textContent = "";
-      if (currentCode && currentCode.restroomId === requested) {
-        currentCode.data = record;
-        currentCode.status = "ready";
-        codeViewedKey = "";
-        renderDoorCode();
-      }
       codeHasText[String(requested)] = true;
       paintCodeBadge(requested);
       track("code_submit", { restroom_id: requested });
       setStatus("Door code saved.");
+      loadDoorCode(requested);
     }).catch(function () {
       error.textContent = "Couldn't save that code. Try again.";
     }).then(function () {
@@ -2490,22 +2801,24 @@
 
   function onCodeClick(event) {
     var button = event.target.closest("[data-action]");
-    if (!button || !currentCode || !currentCode.data) {
+    if (!button || !currentCode) {
       return;
     }
+    var card = button.closest(".code-card");
+    var entry = card ? findCodeEntry(card.getAttribute("data-code-id")) : null;
     var action = button.getAttribute("data-action");
-    if (action === "code-works") {
-      voteDoorCode("works");
-    } else if (action === "code-fails") {
-      voteDoorCode("didnt_work");
-    } else if (action === "code-report") {
-      showCodeReport();
-    } else if (action === "code-block") {
-      showCodeBlock();
+    if (action === "code-works" && entry) {
+      voteDoorCode(entry, "works");
+    } else if (action === "code-fails" && entry) {
+      voteDoorCode(entry, "didnt_work");
+    } else if (action === "code-report" && card) {
+      showCodeReport(card);
+    } else if (action === "code-block" && card && entry) {
+      showCodeBlock(card, entry);
     } else if (action === "code-cancel") {
       renderDoorCode();
-    } else if (action === "code-confirm-block") {
-      blockCodeAuthor(currentCode.data.name);
+    } else if (action === "code-confirm-block" && entry) {
+      blockCodeAuthor(entry.name);
     }
   }
 
@@ -2515,13 +2828,17 @@
       return;
     }
     event.preventDefault();
-    if (!currentCode || !currentCode.data) {
+    var card = form.closest(".code-card");
+    if (!card || !currentCode) {
+      return;
+    }
+    var entry = findCodeEntry(card.getAttribute("data-code-id"));
+    if (!entry) {
       return;
     }
     var input = form.querySelector("input[name='reason']");
     var reason = input ? input.value.trim().slice(0, 200) : "";
-    var data = currentCode.data;
-    var key = window.Where2PCodes.hiddenKey(reviewPath(currentCode.restroomId), data.updatedAt);
+    var key = window.Where2PCodes.hiddenKey(recordKey(currentCode.restroomId), codeHideId(entry));
     if (hiddenCodeKeys.indexOf(key) === -1) {
       hiddenCodeKeys.push(key);
       writeJsonList(HIDDEN_CODES_KEY, hiddenCodeKeys);
@@ -2538,8 +2855,8 @@
     });
   }
 
-  function showCodeReport() {
-    var actions = document.getElementById("code-actions");
+  function showCodeReport(card) {
+    var actions = card.querySelector(".code-actions");
     if (!actions) {
       return;
     }
@@ -2572,12 +2889,12 @@
     input.focus();
   }
 
-  function showCodeBlock() {
-    var actions = document.getElementById("code-actions");
-    if (!actions || !currentCode || !currentCode.data) {
+  function showCodeBlock(card, entry) {
+    var actions = card.querySelector(".code-actions");
+    if (!actions || !entry) {
       return;
     }
-    var name = currentCode.data.name || "this person";
+    var name = entry.name || "this person";
     actions.replaceChildren();
     var box = document.createElement("div");
     box.className = "report-confirm";
@@ -2600,12 +2917,12 @@
     setStatus(message);
   }
 
-  function voteDoorCode(vote) {
+  function voteDoorCode(entry, vote) {
     var codes = window.Where2PCodes;
-    if (!database || !currentCode || !currentCode.data || !detailsId) {
+    if (!database || !entry || !detailsId) {
       return;
     }
-    if (localCodeVote(detailsId, currentCode.data.updatedAt)) {
+    if (localCodeVote(detailsId, entry)) {
       setCodeError("You already voted on this code from this device.");
       return;
     }
@@ -2619,41 +2936,837 @@
         button.disabled = true;
       });
     }
-    var expectedAt = currentCode.data.updatedAt;
     var requested = detailsId;
-    var next = codes.votedCode(currentCode.data, vote, Date.now());
-    database.ref(codePath(requested)).set(next).then(function () {
-      if (!currentCode || currentCode.restroomId !== requested) {
+    function saved(hideId) {
+      if (!currentCode || currentCode.restroomId !== String(requested)) {
         return;
       }
-      rememberCodeVote(requested, expectedAt, vote);
-      currentCode.data = next;
-      currentCode.status = "ready";
-      renderDoorCode();
+      rememberCodeVote(requested, hideId, vote);
       setCodeError("");
-      track("code_vote", {
-        restroom_id: requested,
-        vote: vote
+      track("code_vote", { restroom_id: requested, vote: vote });
+      loadDoorCode(requested);
+    }
+    if (!entry.stored) {
+      var created = codes.newHistory(entry.text, "Listing notes", Date.now());
+      var ref = database.ref(codeHistoryPath(requested)).push();
+      ref.set(created).then(function () {
+        return ref.set(codes.votedHistory(created, vote, Date.now()));
+      }).then(function () {
+        saved(ref.key);
+      }).catch(function () {
+        setCodeError("Couldn't save that vote. Try again.");
+        loadDoorCode(requested);
       });
+      return;
+    }
+    if (entry.legacy) {
+      var legacyNext = codes.votedCode({
+        text: entry.text,
+        name: entry.name,
+        updatedAt: entry.updatedAt,
+        works: entry.works,
+        fails: entry.fails,
+        lastWorkAt: entry.lastWorkAt,
+        lastFailAt: entry.lastFailAt
+      }, vote, Date.now());
+      database.ref(codePath(requested)).set(legacyNext).then(function () {
+        saved(codeHideId(entry));
+      }).catch(function () {
+        setCodeError("Couldn't save that vote. The code may have changed.");
+        loadDoorCode(requested);
+      });
+      return;
+    }
+    var next = codes.votedHistory(entry, vote, Date.now());
+    database.ref(codeHistoryPath(requested) + "/" + entry.id).set(next).then(function () {
+      saved(entry.id);
     }).catch(function () {
       setCodeError("Couldn't save that vote. The code may have changed.");
       loadDoorCode(requested);
     });
   }
 
-  function localCodeVote(restroomId, updatedAt) {
-    var entry = readJsonObject(CODE_VOTES_KEY)[reviewPath(restroomId)];
-    if (!entry || Number(entry.updatedAt) !== Number(updatedAt)) {
-      return "";
+  function localCodeVote(restroomId, entry) {
+    var all = readJsonObject(CODE_VOTES_KEY);
+    var specific = all[recordKey(restroomId) + "/" + codeHideId(entry)];
+    if (specific && (specific.vote === "works" || specific.vote === "didnt_work")) {
+      return specific.vote;
     }
-    return entry.vote === "works" || entry.vote === "didnt_work" ? entry.vote : "";
+    if (entry && entry.legacy) {
+      var old = all[recordKey(restroomId)];
+      if (old && Number(old.updatedAt) === Number(entry.updatedAt) && (old.vote === "works" || old.vote === "didnt_work")) {
+        return old.vote;
+      }
+    }
+    return "";
   }
 
-  function rememberCodeVote(restroomId, updatedAt, vote) {
+  function rememberCodeVote(restroomId, hideId, vote) {
     var all = readJsonObject(CODE_VOTES_KEY);
-    all[reviewPath(restroomId)] = { updatedAt: updatedAt, vote: vote };
+    all[recordKey(restroomId) + "/" + hideId] = { vote: vote };
     writeJsonObject(CODE_VOTES_KEY, all);
   }
+
+  function placesForView() {
+    var base;
+    if (filters.saved) {
+      var byId = {};
+      currentPlaces.forEach(function (place) {
+        byId[String(place.id)] = place;
+      });
+      base = readSavedList().map(function (snap) {
+        var live = byId[String(snap.id)] || {};
+        var place = Object.assign({}, snap, live);
+        place.saved = true;
+        place.source = live.source || snap.source || "";
+        if (originPoint && isFinite(Number(place.latitude)) && isFinite(Number(place.longitude))) {
+          place.distanceMiles = milesBetween(originPoint.lat, originPoint.lng, Number(place.latitude), Number(place.longitude));
+        }
+        return place;
+      });
+    } else {
+      base = currentPlaces.map(function (place) {
+        return Object.assign({}, place);
+      });
+    }
+    return base.map(decoratePlace);
+  }
+
+  function decoratePlace(place) {
+    var copy = Object.assign({}, place);
+    var key = recordKey(place.id);
+    var community = window.Where2PCommunity;
+    copy.saved = !!savedIds[String(place.id)];
+    copy.reportedClosed = community ? community.isReportedClosed(closureById[key]) : false;
+    copy.cleanLabel = community ? community.cleanlinessLabel(cleanlinessById[key]) : "";
+    var parking = parkingById[key];
+    if (parking && Number(parking.count) > 0) {
+      copy.easy_parking = true;
+    }
+    return copy;
+  }
+
+  function readSavedList() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(SAVED_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function writeSavedList(list) {
+    try {
+      localStorage.setItem(SAVED_KEY, JSON.stringify(list));
+    } catch (error) {
+      // The in-memory list still applies for this page view.
+    }
+    rebuildSavedIds(list);
+  }
+
+  function rebuildSavedIds(list) {
+    savedIds = {};
+    (list || readSavedList()).forEach(function (item) {
+      if (item && item.id != null) {
+        savedIds[String(item.id)] = true;
+      }
+    });
+  }
+
+  function toggleSavedPlace(id) {
+    var community = window.Where2PCommunity;
+    var place = findPlace(id);
+    if (!place || !community) {
+      var saved = readSavedList();
+      place = null;
+      saved.forEach(function (item) {
+        if (String(item.id) === String(id)) {
+          place = item;
+        }
+      });
+    }
+    if (!place || !community) {
+      return;
+    }
+    var next = community.toggleSaved(readSavedList(), place);
+    writeSavedList(next.list);
+    track("save_spot", { restroom_id: String(id), saved: next.saved ? "true" : "false" });
+    renderRestrooms(placesForView(), currentLabel, false);
+    setStatus(next.saved ? "Saved on this device." : "Removed from saved spots.");
+  }
+
+  function heartButton(place) {
+    var on = !!(place && (place.saved || savedIds[String(place.id)]));
+    var name = place && place.name ? place.name : "this restroom";
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "icon-button";
+    button.setAttribute("data-action", "save");
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    button.setAttribute("aria-label", (on ? "Remove saved " : "Save ") + name);
+    button.appendChild(heartIcon());
+    return button;
+  }
+
+  function heartIcon() {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("d", "M12 21s-6.7-4.4-9.2-8.2C1 10.2 1.4 6.6 4.3 5.2 6.4 4.2 8.5 4.8 12 8c3.5-3.2 5.6-3.8 7.7-2.8 2.9 1.4 3.3 5 1.5 7.6C18.7 16.6 12 21 12 21z");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function moreButton(name) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "icon-button";
+    button.setAttribute("data-action", "more");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-label", "More actions for " + name);
+    button.textContent = "···";
+    return button;
+  }
+
+  function cardMenu(place) {
+    var menu = document.createElement("div");
+    menu.className = "card-menu";
+    menu.hidden = true;
+    var key = recordKey(place.id);
+    var closedVote = readJsonObject(CLOSURE_VOTES_KEY)[key + "/closed"];
+    var hereVote = readJsonObject(CLOSURE_VOTES_KEY)[key + "/here"];
+    var cleanVote = readJsonObject(CLEAN_RATINGS_KEY)[key];
+    var closed = actionButton("closed", "Closed or gone?");
+    if (closedVote) {
+      closed.disabled = true;
+    }
+    var here = actionButton("here", "Still here");
+    if (hereVote) {
+      here.disabled = true;
+    }
+    menu.appendChild(closed);
+    menu.appendChild(here);
+    var pips = document.createElement("div");
+    pips.className = "clean-pips";
+    pips.setAttribute("role", "group");
+    pips.setAttribute("aria-label", "Cleanliness");
+    var label = document.createElement("span");
+    label.textContent = cleanVote ? "You rated this " + cleanVote : "Clean";
+    pips.appendChild(label);
+    for (var rating = 1; rating <= 5; rating += 1) {
+      var pip = document.createElement("button");
+      pip.type = "button";
+      pip.setAttribute("data-action", "clean");
+      pip.setAttribute("data-rating", String(rating));
+      pip.textContent = String(rating);
+      pip.setAttribute("aria-label", "Rate cleanliness " + rating + " out of 5");
+      if (cleanVote) {
+        pip.disabled = true;
+        if (Number(cleanVote) === rating) {
+          pip.setAttribute("aria-pressed", "true");
+        }
+      }
+      pips.appendChild(pip);
+    }
+    menu.appendChild(pips);
+    return menu;
+  }
+
+  function closeCardMenus() {
+    document.querySelectorAll(".card-menu").forEach(function (menu) {
+      menu.hidden = true;
+    });
+    document.querySelectorAll("[data-action='more']").forEach(function (button) {
+      button.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  function toggleCardMenu(card) {
+    var menu = card.querySelector(".card-menu");
+    var button = card.querySelector("[data-action='more']");
+    if (!menu || !button) {
+      return;
+    }
+    var open = menu.hidden;
+    closeCardMenus();
+    if (open) {
+      menu.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+    }
+  }
+
+  function onCardMenu(event, id, card) {
+    var button = event.target.closest("[data-action]");
+    if (!button) {
+      return;
+    }
+    var action = button.getAttribute("data-action");
+    if (action === "closed") {
+      voteClosure(id, "closed");
+    } else if (action === "here") {
+      voteClosure(id, "here");
+    } else if (action === "clean") {
+      rateCleanliness(id, button.getAttribute("data-rating"));
+    }
+    if (card) {
+      var menu = card.querySelector(".card-menu");
+      if (menu) {
+        menu.hidden = true;
+      }
+    }
+  }
+
+  function voteClosure(id, vote) {
+    var community = window.Where2PCommunity;
+    if (!community || !database || !id) {
+      return;
+    }
+    var key = recordKey(id);
+    var local = readJsonObject(CLOSURE_VOTES_KEY);
+    if (local[key + "/" + vote]) {
+      setStatus(vote === "closed"
+        ? "You already reported this restroom from this device."
+        : "You already confirmed this restroom is still here.");
+      return;
+    }
+    if (!isOnline()) {
+      setStatus("You're offline. Reconnect, then try that again.");
+      return;
+    }
+    database.ref("closures/" + key).transaction(function (current) {
+      var next = community.nextClosure(current, vote, Date.now());
+      return next == null ? undefined : next;
+    }).then(function (result) {
+      if (!result || !result.committed) {
+        setStatus("Couldn't save that. Try again.");
+        return;
+      }
+      local[key + "/" + vote] = Date.now();
+      writeJsonObject(CLOSURE_VOTES_KEY, local);
+      closureById[key] = result.snapshot ? result.snapshot.val() : null;
+      renderRestrooms(placesForView(), currentLabel, "quiet");
+      track(vote === "closed" ? "report_closed" : "still_here", { restroom_id: String(id) });
+      setStatus(vote === "closed" ? "Reported closed." : "Marked as still here.");
+    }).catch(function () {
+      setStatus("Couldn't save that. Try again.");
+    });
+  }
+
+  function rateCleanliness(id, rating) {
+    var community = window.Where2PCommunity;
+    var score = Number(rating);
+    if (!community || !database || !id || !(score >= 1 && score <= 5)) {
+      return;
+    }
+    var key = recordKey(id);
+    var local = readJsonObject(CLEAN_RATINGS_KEY);
+    if (local[key]) {
+      setStatus("You already rated cleanliness for this restroom on this device.");
+      return;
+    }
+    if (!isOnline()) {
+      setStatus("You're offline. Reconnect, then try that rating again.");
+      return;
+    }
+    database.ref("cleanliness/" + key).transaction(function (current) {
+      var next = community.nextCleanliness(current, score);
+      return next == null ? undefined : next;
+    }).then(function (result) {
+      if (!result || !result.committed) {
+        setStatus("Couldn't save that rating. Try again.");
+        return;
+      }
+      local[key] = score;
+      writeJsonObject(CLEAN_RATINGS_KEY, local);
+      cleanlinessById[key] = result.snapshot ? result.snapshot.val() : null;
+      renderRestrooms(placesForView(), currentLabel, "quiet");
+      track("clean_rating", { restroom_id: String(id), rating: String(score) });
+      setStatus("Cleanliness saved.");
+    }).catch(function () {
+      setStatus("Couldn't save that rating. Try again.");
+    });
+  }
+
+  function maybeAddEasyParking(id) {
+    if (!database || !id) {
+      return;
+    }
+    var key = recordKey(id);
+    var all = readJsonObject(EASY_PARKING_KEY);
+    if (all[key]) {
+      return;
+    }
+    database.ref("easyParking/" + key).transaction(function (current) {
+      if (current == null) {
+        return { count: 1 };
+      }
+      var count = Number(current.count);
+      if (!isFinite(count) || count < 1 || count >= 1000000) {
+        return undefined;
+      }
+      return { count: count + 1 };
+    }).then(function (result) {
+      if (!result || !result.committed) {
+        return;
+      }
+      all[key] = Date.now();
+      writeJsonObject(EASY_PARKING_KEY, all);
+      parkingById[key] = result.snapshot ? result.snapshot.val() : { count: 1 };
+      renderRestrooms(placesForView(), currentLabel, "quiet");
+    }).catch(function () {
+      // The review is already saved. The parking tag can be tried again.
+    });
+  }
+
+  function refreshPlaceStats(places) {
+    if (!database) {
+      return;
+    }
+    var token = ++statsToken;
+    var ids = [];
+    var seen = {};
+    (places || []).forEach(function (place) {
+      var key = recordKey(place.id);
+      if (!seen[key]) {
+        seen[key] = true;
+        ids.push(key);
+      }
+    });
+    Promise.all(ids.map(function (key) {
+      return Promise.all([
+        database.ref("closures/" + key).once("value").then(function (snapshot) {
+          return snapshot.exists() ? snapshot.val() : null;
+        }, function () {
+          return null;
+        }),
+        database.ref("cleanliness/" + key).once("value").then(function (snapshot) {
+          return snapshot.exists() ? snapshot.val() : null;
+        }, function () {
+          return null;
+        }),
+        database.ref("easyParking/" + key).once("value").then(function (snapshot) {
+          return snapshot.exists() ? snapshot.val() : null;
+        }, function () {
+          return null;
+        })
+      ]).then(function (parts) {
+        return { key: key, closure: parts[0], clean: parts[1], parking: parts[2] };
+      });
+    })).then(function (rows) {
+      if (token !== statsToken) {
+        return;
+      }
+      rows.forEach(function (row) {
+        if (row.closure) {
+          closureById[row.key] = row.closure;
+        }
+        if (row.clean) {
+          cleanlinessById[row.key] = row.clean;
+        }
+        if (row.parking) {
+          parkingById[row.key] = row.parking;
+        }
+      });
+      renderRestrooms(placesForView(), currentLabel, "quiet");
+    }).catch(function () {
+      // The list stays up without the extra counts.
+    });
+  }
+
+  function fetchDriverPlaces(places) {
+    var api = window.Where2PHours;
+    if (!api || !places || !places.length) {
+      return Promise.resolve([]);
+    }
+    var query = "";
+    try {
+      query = api.buildDriverQuery(places);
+    } catch (error) {
+      return Promise.resolve([]);
+    }
+    if (!query) {
+      return Promise.resolve([]);
+    }
+    var anchor = places[0] || {};
+    return fetchOverpass(api.endpointsFor(anchor.latitude, anchor.longitude), query, null).then(function (data) {
+      return api.driverPlacesFromOverpass(data);
+    }).catch(function () {
+      return [];
+    });
+  }
+
+  function fetchCommunityPlaces(lat, lng, places) {
+    var community = window.Where2PCommunity;
+    if (!database || !community) {
+      return Promise.resolve([]);
+    }
+    var cells = {};
+    community.geohashCellsAround(lat, lng, 5).forEach(function (cell) {
+      cells[cell] = true;
+    });
+    (places || []).forEach(function (place) {
+      var cell = community.encodeGeohash(place.latitude, place.longitude, 5);
+      if (cell) {
+        cells[cell] = true;
+      }
+    });
+    var keys = Object.keys(cells).slice(0, 24);
+    return Promise.all(keys.map(function (cell) {
+      return database.ref("userRestrooms/" + cell).once("value").then(function (snapshot) {
+        var found = [];
+        if (!snapshot.exists()) {
+          return found;
+        }
+        snapshot.forEach(function (child) {
+          var data = child.val();
+          if (!data || !child.key) {
+            return;
+          }
+          found.push({
+            id: child.key,
+            name: data.name,
+            street: data.address || "",
+            city: "",
+            state: "",
+            latitude: Number(data.latitude),
+            longitude: Number(data.longitude),
+            accessible: data.accessible === true,
+            unisex: data.unisex === true,
+            changing_table: data.changing_table === true,
+            driver_friendly: data.driver_friendly === true,
+            comment: data.notes || "",
+            directions: "",
+            source: "community"
+          });
+        });
+        return found;
+      }, function () {
+        return [];
+      });
+    })).then(function (groups) {
+      var flat = [];
+      var seen = {};
+      groups.forEach(function (group) {
+        group.forEach(function (place) {
+          if (seen[place.id]) {
+            return;
+          }
+          seen[place.id] = true;
+          flat.push(place);
+        });
+      });
+      return flat;
+    });
+  }
+
+  function hoursSourceLine(place, hours) {
+    var source = hours && hours.source ? hours.source : (place && place.hoursSource ? place.hoursSource : "");
+    if (source !== "google" && source !== "osm") {
+      return null;
+    }
+    var node = document.createElement("p");
+    node.className = "hours-source";
+    if (source === "google") {
+      node.appendChild(document.createTextNode("Hours from Google. "));
+      var google = document.createElement("a");
+      google.href = "https://www.google.com/maps";
+      google.target = "_blank";
+      google.rel = "noopener noreferrer";
+      google.textContent = "Powered by Google";
+      node.appendChild(google);
+      return node;
+    }
+    var link = document.createElement("a");
+    link.href = "https://www.openstreetmap.org/copyright";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    var text = "Hours from OpenStreetMap";
+    if (place && place.hoursMatchName) {
+      text += ", matched to " + place.hoursMatchName;
+    }
+    link.textContent = text;
+    node.appendChild(link);
+    return node;
+  }
+
+  function loadGoogleHours(places, id) {
+    var api = window.Where2PHours;
+    var key = api && api.placesApiKey();
+    if (!api || !key) {
+      return;
+    }
+    var generation = ++placesQueue;
+    var visible = (places || []).filter(function (place) {
+      return api.shouldQueryPlaces(place) && api.matchesFilters(place, filters, new Date());
+    });
+    var index = 0;
+    function next() {
+      if (generation !== placesQueue || id !== requestId) {
+        return;
+      }
+      if (index >= visible.length) {
+        return;
+      }
+      var place = visible[index];
+      index += 1;
+      var cacheKey = api.placesCacheKey(place);
+      var cached = readPlacesCache(cacheKey);
+      if (cached) {
+        if (!cached.miss) {
+          applyGoogleHours(place.id, cached);
+        }
+        next();
+        return;
+      }
+      fetch(api.PLACES_URL, {
+        method: "POST",
+        headers: placesHeaders(key),
+        body: JSON.stringify(api.placesSearchBody(place))
+      }).then(function (response) {
+        if (!response.ok) {
+          throw new Error("places");
+        }
+        return response.json();
+      }).then(function (payload) {
+        var match = api.matchGooglePlace(place, payload);
+        if (match && (match.openingHours || match.hoursDetail || match.googleOpenNow != null)) {
+          writePlacesCache(cacheKey, match);
+          applyGoogleHours(place.id, match);
+        } else {
+          writePlacesCache(cacheKey, { miss: true });
+        }
+        next();
+      }).catch(function () {
+        next();
+      });
+    }
+    next();
+  }
+
+  function placesHeaders(key) {
+    var headers = {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": key,
+      "X-Goog-FieldMask": window.Where2PHours.PLACES_FIELD_MASK
+    };
+    if (window.Where2PNative && window.Where2PNative.isNative) {
+      headers["X-Ios-Bundle-Identifier"] = "com.where2p.where2p";
+    }
+    return headers;
+  }
+
+  function applyGoogleHours(id, match) {
+    var changed = false;
+    currentPlaces = currentPlaces.map(function (place) {
+      if (String(place.id) !== String(id)) {
+        return place;
+      }
+      changed = true;
+      var next = Object.assign({}, place, {
+        hoursDetail: match.hoursDetail || "",
+        hoursMatchName: match.hoursMatchName || place.hoursMatchName || "",
+        googleOpenNow: match.googleOpenNow
+      });
+      if (match.openingHours) {
+        next.openingHours = match.openingHours;
+        next.hoursSource = "google";
+      } else if (match.googleOpenNow != null) {
+        next.hoursSource = place.openingHours ? (place.hoursSource || "osm") : "google";
+      }
+      return next;
+    });
+    if (!changed) {
+      return;
+    }
+    renderRestrooms(placesForView(), currentLabel, "quiet");
+    refreshOpenDetails();
+  }
+
+  function readPlacesCache(key) {
+    var api = window.Where2PHours;
+    try {
+      var all = JSON.parse(localStorage.getItem(PLACES_CACHE_KEY) || "{}");
+      var hit = all[key];
+      if (!hit || !api || !api.placesCacheFresh(hit.savedAt, Date.now())) {
+        return null;
+      }
+      return hit;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writePlacesCache(key, value) {
+    try {
+      var all = JSON.parse(localStorage.getItem(PLACES_CACHE_KEY) || "{}");
+      var keys = Object.keys(all);
+      if (keys.length > 40) {
+        delete all[keys[0]];
+      }
+      all[key] = {
+        savedAt: Date.now(),
+        miss: !!value.miss,
+        openingHours: value.openingHours || "",
+        hoursDetail: value.hoursDetail || "",
+        hoursMatchName: value.hoursMatchName || "",
+        hoursSource: value.miss ? "" : "google",
+        googleOpenNow: value.googleOpenNow
+      };
+      localStorage.setItem(PLACES_CACHE_KEY, JSON.stringify(all));
+    } catch (error) {
+      // A missed cache only means the next visit asks Places again.
+    }
+  }
+
+  function openAddRestroom() {
+    var error = document.getElementById("add-error");
+    if (error) {
+      error.textContent = "";
+    }
+    openModal("add-modal");
+    trackScreen("add_restroom");
+  }
+
+  function beginPin() {
+    pinning = true;
+    closeModal("add-modal");
+    var banner = document.getElementById("pin-banner");
+    if (banner) {
+      banner.hidden = false;
+    }
+    var mapEl = document.getElementById("map");
+    if (mapEl && mapEl.scrollIntoView) {
+      mapEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
+  function cancelPin() {
+    pinning = false;
+    var banner = document.getElementById("pin-banner");
+    if (banner) {
+      banner.hidden = true;
+    }
+    openModal("add-modal");
+  }
+
+  function setPin(lat, lng) {
+    pinPoint = { lat: Number(lat), lng: Number(lng) };
+    pinning = false;
+    var banner = document.getElementById("pin-banner");
+    if (banner) {
+      banner.hidden = true;
+    }
+    if (map && window.L && restroomIcon) {
+      if (pinMarker) {
+        map.removeLayer(pinMarker);
+      }
+      pinMarker = window.L.marker([pinPoint.lat, pinPoint.lng], {
+        icon: restroomIcon,
+        title: "New restroom"
+      }).addTo(map);
+    }
+    var label = document.getElementById("add-pin-label");
+    if (label) {
+      label.textContent = "Pinned at " + pinPoint.lat.toFixed(5) + ", " + pinPoint.lng.toFixed(5) + ".";
+    }
+    openModal("add-modal");
+  }
+
+  function submitAddRestroom(event) {
+    event.preventDefault();
+    var community = window.Where2PCommunity;
+    var error = document.getElementById("add-error");
+    var input = {
+      name: document.getElementById("add-name").value,
+      address: document.getElementById("add-address").value,
+      notes: document.getElementById("add-notes").value,
+      latitude: pinPoint && pinPoint.lat,
+      longitude: pinPoint && pinPoint.lng,
+      accessible: document.getElementById("add-accessible").checked,
+      unisex: document.getElementById("add-unisex").checked,
+      changing_table: document.getElementById("add-changing").checked,
+      driver_friendly: document.getElementById("add-driver").checked
+    };
+    var problem = community.restroomError(input);
+    if (problem) {
+      error.textContent = problem;
+      return;
+    }
+    var lastAt = 0;
+    try {
+      lastAt = Number(localStorage.getItem(ADD_AT_KEY)) || 0;
+    } catch (storageError) {
+      lastAt = 0;
+    }
+    var wait = community.addWaitError(lastAt, Date.now());
+    if (wait) {
+      error.textContent = wait;
+      return;
+    }
+    if (!isOnline()) {
+      error.textContent = "You're offline. Reconnect, then try adding that restroom again.";
+      return;
+    }
+    if (!database) {
+      error.textContent = "Restrooms can't be saved right now.";
+      return;
+    }
+    var record = community.restroomRecord(input, Date.now());
+    var cell = community.encodeGeohash(record.latitude, record.longitude, 5);
+    var pushId = database.ref("userRestrooms/" + cell).push().key;
+    var id = "user" + pushId;
+    var button = event.target.querySelector("button[type='submit']");
+    button.disabled = true;
+    database.ref("userRestrooms/" + cell + "/" + id).set(record).then(function () {
+      try {
+        localStorage.setItem(ADD_AT_KEY, String(Date.now()));
+      } catch (storageError) {
+        // The wait still applies in memory for this page view.
+      }
+      var place = {
+        id: id,
+        name: record.name,
+        street: record.address || "",
+        city: "",
+        state: "",
+        latitude: record.latitude,
+        longitude: record.longitude,
+        accessible: record.accessible,
+        unisex: record.unisex,
+        changing_table: record.changing_table,
+        driver_friendly: record.driver_friendly,
+        comment: record.notes || "",
+        directions: "",
+        source: "community",
+        distanceMiles: originPoint ? milesBetween(originPoint.lat, originPoint.lng, record.latitude, record.longitude) : null
+      };
+      currentPlaces.push(place);
+      currentPlaces.sort(function (a, b) {
+        return (Number(a.distanceMiles) || 0) - (Number(b.distanceMiles) || 0);
+      });
+      document.getElementById("add-form").reset();
+      pinPoint = null;
+      if (pinMarker && map) {
+        map.removeLayer(pinMarker);
+        pinMarker = null;
+      }
+      var pinLabel = document.getElementById("add-pin-label");
+      if (pinLabel) {
+        pinLabel.textContent = "No pin yet.";
+      }
+      closeModal("add-modal");
+      renderRestrooms(placesForView(), currentLabel, true);
+      track("restroom_add", { restroom_id: id });
+      setStatus("Restroom added. It is labeled Added by the community.");
+    }).catch(function () {
+      error.textContent = "Couldn't save that restroom. Try again.";
+    }).then(function () {
+      button.disabled = false;
+    });
+  }
+
 
   function setCodeError(message) {
     var node = document.getElementById("code-error");

@@ -77,6 +77,211 @@
         }
       }
     },
+    "codeHistory": {
+      ".read": false,
+      ".write": false,
+      "$restroomId": {
+        ".read": "($restroomId.beginsWith('refuge-') && $restroomId.length > 7) || ($restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40)",
+        ".write": false,
+        "$codeId": {
+          ".write": "(($restroomId.beginsWith('refuge-') && $restroomId.length > 7) || ($restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40)) && newData.exists() && (!data.exists() && newData.child('works').val() == 0 && newData.child('fails').val() == 0 && newData.child('lastWorkAt').val() == 0 && newData.child('lastFailAt').val() == 0 || data.exists() && newData.child('text').val() == data.child('text').val() && newData.child('name').val() == data.child('name').val() && newData.child('createdAt').val() == data.child('createdAt').val() && newData.child('fails').val() == data.child('fails').val() && newData.child('lastFailAt').val() == data.child('lastFailAt').val() && newData.child('works').val() == data.child('works').val() + 1 && newData.child('lastWorkAt').val() >= data.child('createdAt').val() || data.exists() && newData.child('text').val() == data.child('text').val() && newData.child('name').val() == data.child('name').val() && newData.child('createdAt').val() == data.child('createdAt').val() && newData.child('works').val() == data.child('works').val() && newData.child('lastWorkAt').val() == data.child('lastWorkAt').val() && newData.child('fails').val() == data.child('fails').val() + 1 && newData.child('lastFailAt').val() >= data.child('createdAt').val())",
+          ".validate": "newData.hasChildren(['text', 'name', 'createdAt', 'works', 'fails', 'lastWorkAt', 'lastFailAt'])",
+          "text": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60 && newData.val().matches(/^[A-Za-z0-9#*+,:' -]{1,60}$/) && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0 && !newData.val().contains('http') && !newData.val().contains('Http') && !newData.val().contains('HTTP') && !newData.val().contains('www.') && !newData.val().contains('WWW.')"
+          },
+          "name": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80 && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0"
+          },
+          "createdAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "works": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+          },
+          "fails": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+          },
+          "lastWorkAt": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "lastFailAt": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "userRestrooms": {
+      ".read": false,
+      ".write": false,
+      "$geohash": {
+        ".read": "$geohash.matches(/^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$/)",
+        ".write": false,
+        "$id": {
+          ".read": "$id.beginsWith('user-') && $id.length > 5 && $id.length <= 40",
+          ".write": "!data.exists() && newData.exists() && $geohash.matches(/^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$/) && $id.beginsWith('user-') && $id.length > 5 && $id.length <= 40",
+          ".validate": "newData.hasChildren(['name', 'latitude', 'longitude', 'createdAt', 'accessible', 'unisex', 'changing_table', 'driver_friendly'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80 && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0 && !newData.val().contains('http') && !newData.val().contains('Http') && !newData.val().contains('HTTP') && !newData.val().contains('www.') && !newData.val().contains('WWW.')"
+          },
+          "address": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 160 && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0 && !newData.val().contains('http') && !newData.val().contains('Http') && !newData.val().contains('HTTP') && !newData.val().contains('www.') && !newData.val().contains('WWW.')"
+          },
+          "notes": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500 && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0 && !newData.val().contains('http') && !newData.val().contains('Http') && !newData.val().contains('HTTP') && !newData.val().contains('www.') && !newData.val().contains('WWW.')"
+          },
+          "latitude": {
+            ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
+          },
+          "longitude": {
+            ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+          },
+          "createdAt": {
+            ".validate": "newData.isNumber() && newData.val() > 0"
+          },
+          "accessible": {
+            ".validate": "newData.isBoolean()"
+          },
+          "unisex": {
+            ".validate": "newData.isBoolean()"
+          },
+          "changing_table": {
+            ".validate": "newData.isBoolean()"
+          },
+          "driver_friendly": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "userReviews": {
+      ".read": false,
+      ".write": false,
+      "$restroomId": {
+        ".read": "$restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40",
+        ".write": false,
+        "$reviewId": {
+          ".write": "$restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40 && !data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['name', 'rating', 'review'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80 && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0"
+          },
+          "rating": {
+            ".validate": "newData.isString() && (newData.val() == '0.5' || newData.val() == '1' || newData.val() == '1.5' || newData.val() == '2' || newData.val() == '2.5' || newData.val() == '3' || newData.val() == '3.5' || newData.val() == '4' || newData.val() == '4.5' || newData.val() == '5')"
+          },
+          "review": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 1000 && newData.val().replace(' ', '').replace('\\t', '').replace('\\n', '').replace('\\r', '').length > 0"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "userHelpful": {
+      ".read": false,
+      ".write": false,
+      "$restroomId": {
+        ".read": "$restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40",
+        ".write": false,
+        "$reviewId": {
+          ".write": "$restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40 && newData.exists() && ((!data.exists() && newData.child('count').val() == 1) || (data.exists() && newData.child('count').val() == data.child('count').val() + 1))",
+          ".validate": "newData.hasChildren(['count'])",
+          "count": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000000"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "userReports": {
+      ".read": false,
+      ".write": false,
+      "$reportId": {
+        ".read": false,
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['restroomId', 'reviewId', 'createdAt'])",
+        "restroomId": {
+          ".validate": "newData.isString() && newData.val().beginsWith('user-') && newData.val().length > 5 && newData.val().length <= 40"
+        },
+        "reviewId": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200"
+        },
+        "reason": {
+          ".validate": "newData.isString() && newData.val().length <= 200"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "closures": {
+      ".read": false,
+      ".write": false,
+      "$restroomId": {
+        ".read": "($restroomId.beginsWith('refuge-') && $restroomId.length > 7) || ($restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40)",
+        ".write": "(($restroomId.beginsWith('refuge-') && $restroomId.length > 7) || ($restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40)) && newData.exists() && (!data.exists() && newData.child('closed').val() == 1 && newData.child('here').val() == 0 && newData.child('lastHereAt').val() == 0 && newData.child('lastClosedAt').val() > 0 || !data.exists() && newData.child('here').val() == 1 && newData.child('closed').val() == 0 && newData.child('lastClosedAt').val() == 0 && newData.child('lastHereAt').val() > 0 || data.exists() && newData.child('here').val() == data.child('here').val() && newData.child('lastHereAt').val() == data.child('lastHereAt').val() && newData.child('closed').val() == data.child('closed').val() + 1 && newData.child('lastClosedAt').val() >= data.child('lastClosedAt').val() || data.exists() && newData.child('closed').val() == data.child('closed').val() && newData.child('lastClosedAt').val() == data.child('lastClosedAt').val() && newData.child('here').val() == data.child('here').val() + 1 && newData.child('lastHereAt').val() >= data.child('lastHereAt').val())",
+        ".validate": "newData.hasChildren(['closed', 'here', 'lastClosedAt', 'lastHereAt'])",
+        "closed": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+        },
+        "here": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+        },
+        "lastClosedAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "lastHereAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "cleanliness": {
+      ".read": false,
+      ".write": false,
+      "$restroomId": {
+        ".read": "($restroomId.beginsWith('refuge-') && $restroomId.length > 7) || ($restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40)",
+        ".write": "(($restroomId.beginsWith('refuge-') && $restroomId.length > 7) || ($restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40)) && newData.exists() && (!data.exists() && newData.child('count').val() == 1 && newData.child('sum').val() >= 1 && newData.child('sum').val() <= 5 || data.exists() && newData.child('count').val() == data.child('count').val() + 1 && newData.child('sum').val() >= data.child('sum').val() + 1 && newData.child('sum').val() <= data.child('sum').val() + 5)",
+        ".validate": "newData.hasChildren(['sum', 'count'])",
+        "sum": {
+          ".validate": "newData.isNumber() && newData.val() >= newData.parent().child('count').val() && newData.val() <= newData.parent().child('count').val() * 5"
+        },
+        "count": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000000"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "easyParking": {
+      ".read": false,
+      ".write": false,
+      "$restroomId": {
+        ".read": "($restroomId.beginsWith('refuge-') && $restroomId.length > 7) || ($restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40)",
+        ".write": "(($restroomId.beginsWith('refuge-') && $restroomId.length > 7) || ($restroomId.beginsWith('user-') && $restroomId.length > 5 && $restroomId.length <= 40)) && newData.exists() && ((!data.exists() && newData.child('count').val() == 1) || (data.exists() && newData.child('count').val() == data.child('count').val() + 1))",
+        ".validate": "newData.hasChildren(['count'])",
+        "count": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000000"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
     "$restroomId": {
       ".read": "$restroomId.beginsWith('refuge-') && $restroomId.length > 7",
       ".write": false,

@@ -1,6 +1,6 @@
 {
   "name": "where2p",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Where2P — find a public restroom nearby. The website is the repo root; the iOS app is a Capacitor shell around a copy of that site.",
   "scripts": {
@@ -12,6 +12,7 @@
     "test:hours": "node --test test/hours.test.mjs",
     "test:codes": "node --test test/codes.test.mjs",
     "test:votes": "node --test test/votes.test.mjs",
+    "test:community": "node --test test/community.test.mjs",
     "test:rules": "firebase emulators:exec --only database --project demo-where2p \"node --test test/database.rules.test.mjs\""
   },
   "dependencies": {
