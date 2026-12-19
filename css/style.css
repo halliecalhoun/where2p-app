@@ -590,6 +590,9 @@ a {
 }
 
 .pin-banner {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 1500;
   margin: 0;
   padding: var(--s-3) calc(var(--page) + var(--safe-right)) var(--s-3) calc(var(--page) + var(--safe-left));
   background: var(--teal-dark);
