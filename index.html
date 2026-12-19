@@ -33,6 +33,7 @@
   </header>
 
   <p id="offline-banner" class="offline-banner" role="status" hidden>You're offline. The map, search, and reviews need a network connection.</p>
+  <div id="pin-banner" class="pin-banner" role="status" hidden>Tap the map to drop a pin. <button class="text-button pin-cancel" id="pin-cancel" type="button">Cancel</button></div>
 
   <section class="search-panel" id="search" aria-labelledby="search-heading">
     <h1 id="search-heading">Find a public restroom</h1>
@@ -53,6 +54,8 @@
         <button class="chip chip-toggle" type="button" data-filter="unisex" aria-pressed="false">Gender-neutral</button>
         <button class="chip chip-toggle" type="button" data-filter="changing_table" aria-pressed="false">Changing table</button>
         <button class="chip chip-toggle" type="button" data-filter="open_now" aria-pressed="false">Open now</button>
+        <button class="chip chip-toggle" type="button" data-filter="driver_friendly" aria-pressed="false">Driver friendly</button>
+        <button class="chip chip-toggle" type="button" data-filter="saved" aria-pressed="false">Saved</button>
         <button class="chip chip-toggle" type="button" data-filter="hide_unknown" aria-pressed="false" hidden>Hide unknown hours</button>
       </div>
       </div>
@@ -76,6 +79,7 @@
         <h2>Restrooms</h2>
         <p id="results-count" class="results-count"></p>
         <p id="hours-note" class="hours-note" role="status"></p>
+        <button class="text-button add-restroom" id="add-restroom" type="button">Add a missing restroom</button>
       </div>
       <div id="results-list"></div>
     </section>
@@ -92,7 +96,7 @@
   <footer class="site-footer">
     <p>
       Listings from <a href="https://www.refugerestrooms.org/">Refuge Restrooms</a>.
-      Hours from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> when a listing matches.
+      Hours from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, or from Google when a Places key is set.
       City search by <a href="https://nominatim.openstreetmap.org/">Nominatim</a>.
       Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.
       <a href="privacy.html">Privacy</a>
@@ -131,6 +135,38 @@
     </div>
   </div>
 
+  <div id="add-modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-title">
+      <div class="modal-header">
+        <h2 id="add-title">Add a restroom</h2>
+        <button class="close" type="button" data-close="add-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="add-form" novalidate>
+        <p class="form-note">Pin a spot the directory missed. The name is public. No links. Other people can review it and leave a door code.</p>
+        <button class="button button-secondary" id="add-pin" type="button">Pin on map</button>
+        <p id="add-pin-label" class="form-note">No pin yet.</p>
+        <div class="field">
+          <label for="add-name">Name</label>
+          <input id="add-name" type="text" maxlength="80" autocomplete="off" required>
+        </div>
+        <div class="field">
+          <label for="add-address">Address (optional)</label>
+          <input id="add-address" type="text" maxlength="160" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="add-notes">Notes (optional)</label>
+          <textarea id="add-notes" maxlength="500"></textarea>
+        </div>
+        <label class="check-row" for="add-accessible"><input id="add-accessible" type="checkbox"> Accessible</label>
+        <label class="check-row" for="add-unisex"><input id="add-unisex" type="checkbox"> Gender-neutral</label>
+        <label class="check-row" for="add-changing"><input id="add-changing" type="checkbox"> Changing table</label>
+        <label class="check-row" for="add-driver"><input id="add-driver" type="checkbox"> Driver friendly</label>
+        <p id="add-error" class="form-error" role="alert"></p>
+        <button class="button" type="submit">Add restroom</button>
+      </form>
+    </div>
+  </div>
+
   <div id="review-modal" class="modal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="review-title">
       <div class="modal-header">
@@ -162,6 +198,10 @@
           <label for="user-review">Review</label>
           <textarea id="user-review" maxlength="1000" required></textarea>
         </div>
+        <label class="check-row" for="easy-parking">
+          <input id="easy-parking" type="checkbox">
+          Easy parking
+        </label>
         <p id="review-error" class="form-error" role="alert"></p>
         <button class="button" type="submit">Submit review</button>
       </form>
@@ -188,7 +228,9 @@
   <script src="js/hours.js"></script>
   <script src="js/codes.js"></script>
   <script src="js/votes.js"></script>
+  <script src="js/community.js"></script>
   <script src="js/config.js"></script>
+  <script src="js/config.local.js"></script>
   <script src="js/native.js"></script>
   <script src="js/app.js"></script>
 </body>

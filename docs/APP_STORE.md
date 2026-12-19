@@ -16,7 +16,7 @@ Open `ios/App/App.xcodeproj`. The scheme is **App**. The name on the home screen
 | Display name | Where2P |
 | Deployment target | iOS 15.0 |
 | Devices | iPhone only |
-| Version | 1.2 (build 6) |
+| Version | 1.3 (build 7) |
 | Signing | Automatic, no team set |
 
 ## 1. Tools

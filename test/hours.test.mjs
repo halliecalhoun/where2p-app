@@ -403,6 +403,141 @@ test("real Refuge JSON does not turn false or missing amenities into true", () =
   assert.equal(hours.matchesFilters(junk, { accessible: true, unisex: true, changing_table: true }), false);
 });
 
+test("Google hours are primary when the name and location match", () => {
+  assert.equal(hours.placesApiKey({ places: { apiKey: "" } }), "");
+  assert.equal(hours.placesApiKey({ places: { apiKey: "YOUR_KEY" } }), "");
+  assert.equal(hours.placesApiKey({}), "");
+  assert.equal(hours.PLACES_FIELD_MASK, "places.displayName,places.location,places.regularOpeningHours,places.currentOpeningHours");
+  assert.equal(hours.PLACES_CACHE_MS, 7 * 24 * 60 * 60 * 1000);
+  assert.equal(hours.placesCacheFresh(1_000, 1_000 + hours.PLACES_CACHE_MS - 1), true);
+  assert.equal(hours.placesCacheFresh(1_000, 1_000 + hours.PLACES_CACHE_MS), false);
+  assert.equal(hours.shouldQueryPlaces({ name: "Public restroom", latitude: 32.7, longitude: -117.2 }), false);
+  assert.equal(hours.shouldQueryPlaces({ name: "Plant Power", latitude: 32.75, longitude: -117.24 }), true);
+
+  assert.equal(hours.googleHoursToOsm({
+    periods: [{ open: { day: 1, hour: 9, minute: 0 }, close: { day: 1, hour: 17, minute: 30 } }],
+  }), "Mo 09:00-17:30");
+  assert.equal(hours.googleHoursToOsm({
+    periods: [{ open: { day: 0, hour: 0, minute: 0 } }],
+  }), "24/7");
+  assert.equal(hours.googleHoursToOsm({
+    weekdayDescriptions: [
+      "Sunday: Open 24 hours",
+      "Monday: Open 24 hours",
+      "Tuesday: Open 24 hours",
+      "Wednesday: Open 24 hours",
+      "Thursday: Open 24 hours",
+      "Friday: Open 24 hours",
+      "Saturday: Open 24 hours",
+    ],
+  }), "24/7");
+
+  const place = { name: "Plant Power Fast Food", latitude: 32.750188, longitude: -117.243223 };
+  const body = hours.placesSearchBody(place);
+  assert.equal(body.textQuery, "Plant Power Fast Food");
+  assert.equal(body.pageSize, 5);
+  assert.equal(body.locationBias.circle.radius, hours.NAMED_RADIUS);
+  const matched = hours.matchGooglePlace(place, {
+    places: [
+      {
+        displayName: { text: "Taco Bell" },
+        location: { latitude: 32.7502, longitude: -117.2432 },
+        regularOpeningHours: {
+          periods: [{ open: { day: 1, hour: 8, minute: 0 }, close: { day: 1, hour: 22, minute: 0 } }],
+        },
+      },
+      {
+        displayName: { text: "Plant Power" },
+        location: { latitude: 32.75019, longitude: -117.24322 },
+        currentOpeningHours: {
+          openNow: true,
+          periods: [{ open: { day: 0, hour: 7, minute: 0 }, close: { day: 0, hour: 22, minute: 0 } }],
+          weekdayDescriptions: ["Sunday: 7:00 AM – 10:00 PM"],
+        },
+      },
+    ],
+  });
+  assert.equal(matched.hoursSource, "google");
+  assert.equal(matched.hoursMatchName, "Plant Power");
+  assert.equal(matched.openingHours, "Su 07:00-22:00");
+  assert.equal(matched.googleOpenNow, true);
+  assert.match(matched.hoursDetail, /Sunday/);
+
+  const far = hours.matchGooglePlace(place, {
+    places: [{
+      displayName: { text: "Plant Power" },
+      location: { latitude: 32.76, longitude: -117.243223 },
+      regularOpeningHours: { periods: [{ open: { day: 1, hour: 9, minute: 0 }, close: { day: 1, hour: 17, minute: 0 } }] },
+    }],
+  });
+  assert.equal(far, null);
+
+  const kept = hours.attachHours([{
+    ...place,
+    openingHours: "Su 07:00-22:00",
+    hoursSource: "google",
+    hoursMatchName: "Plant Power",
+  }], elements);
+  assert.equal(kept[0].hoursSource, "google");
+  assert.equal(kept[0].openingHours, "Su 07:00-22:00");
+});
+
+test("driver-friendly places come from toilets at fuel stops and 24/7 places", () => {
+  const query = hours.buildDriverQuery([urara, aquarium]);
+  assert.match(query, /amenity"="fuel"/);
+  assert.match(query, /amenity"="truck_stop"/);
+  assert.match(query, /highway"="services"/);
+  assert.match(query, /opening_hours"="24\/7"/);
+  assert.match(query, /toilets"="yes"/);
+  assert.equal(query.includes("name~"), false);
+  assert.equal(hours.buildDriverQuery([]), "");
+
+  const parsed = hours.driverPlacesFromOverpass({
+    elements: [
+      {
+        type: "node",
+        id: 9,
+        lat: 32.8,
+        lon: -117.2,
+        tags: { name: "Travel Center", amenity: "fuel", toilets: "yes", opening_hours: "24/7", "addr:street": "Main St" },
+      },
+      {
+        type: "node",
+        id: 10,
+        lat: 32.81,
+        lon: -117.21,
+        tags: { name: "Cafe", amenity: "cafe", opening_hours: "Mo-Su 08:00-20:00" },
+      },
+      {
+        type: "way",
+        id: 11,
+        center: { lat: 32.82, lon: -117.22 },
+        tags: { name: "Night Market", opening_hours: "24/7", amenity: "toilets", "toilets:wheelchair": "yes" },
+      },
+    ],
+  });
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].id, "osm-node-9");
+  assert.equal(parsed[0].driver_friendly, true);
+  assert.equal(parsed[0].openingHours, "24/7");
+  assert.equal(parsed[0].hoursSource, "osm");
+  assert.equal(parsed[1].accessible, true);
+  assert.equal(parsed[1].id, "osm-way-11");
+
+  const merged = hours.mergeExtraPlaces(
+    [{ id: 1, name: "Travel Center", latitude: 32.8001, longitude: -117.2001, openingHours: "" }],
+    parsed
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].driver_friendly, true);
+  assert.equal(merged[0].openingHours, "24/7");
+  assert.equal(merged.find((place) => place.id === "osm-way-11").name, "Night Market");
+  assert.equal(hours.matchesFilters(merged[0], { driver_friendly: true }), true);
+  assert.equal(hours.matchesFilters({ name: "Cafe", driver_friendly: false }, { driver_friendly: true }), false);
+  assert.match(hours.emptyMessage("San Diego", { driver_friendly: true }), /driver friendly/);
+  assert.match(hours.emptyMessage("you", { saved: true }), /saved restrooms/);
+});
+
 test("vendored browser builds match the installed libraries", () => {
   function sha(path) {
     return createHash("sha256").update(readFileSync(join(root, path))).digest("hex");
