@@ -89,7 +89,11 @@ a {
 .site-header {
   position: sticky;
   top: 0;
-  z-index: 500;
+  /* Leaflet controls use z-index 1000. A sticky header at 500 loses to them
+     in WebKit when the list scrolls the map underneath, even with isolation
+     on the map. Stay above that, and below dialogs. */
+  z-index: 1600;
+  transform: translateZ(0);
   min-height: var(--header-h);
   display: flex;
   align-items: center;
@@ -138,7 +142,16 @@ a {
 
 .site-header nav {
   display: flex;
-  gap: 14px;
+  flex: 0 0 auto;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.site-header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
 }
 
 .offline-banner {
@@ -154,14 +167,15 @@ a {
 }
 
 .search-panel {
-  padding: 16px calc(16px + var(--safe-right)) 12px calc(16px + var(--safe-left));
+  padding: 12px calc(16px + var(--safe-right)) 10px calc(16px + var(--safe-left));
   background: #fff;
   border-bottom: 1px solid var(--line);
+  min-width: 0;
 }
 
 .search-panel h1 {
-  margin: 0 0 10px;
-  font-size: 1.35rem;
+  margin: 0 0 8px;
+  font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -198,9 +212,11 @@ a {
 .button,
 .chip,
 .text-button,
-.close {
+.close,
+.card-title {
   font: inherit;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .button {
@@ -234,36 +250,95 @@ a {
 }
 
 .status {
-  min-height: 1.4em;
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   color: var(--muted);
 }
 
-.suggestions {
+.status:empty {
+  display: none;
+}
+
+.chip-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
   margin-top: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chip-row::-webkit-scrollbar {
+  display: none;
+}
+
+.suggestions,
+.filters {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.suggestions {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
 }
 
 .suggestions span {
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 .chip {
+  flex: 0 0 auto;
   min-height: 36px;
-  padding: 6px 12px;
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   background: #e5f4f6;
   color: var(--teal-dark);
+  font-size: 0.875rem;
   font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .chip:hover {
   background: #d3eef2;
+}
+
+.chip-toggle {
+  border: 1px solid transparent;
+}
+
+.chip-toggle[aria-pressed="true"] {
+  background: var(--teal-dark);
+  color: #fff;
+}
+
+.chip-toggle[aria-pressed="true"]:hover {
+  background: #004e5a;
+}
+
+.chip-toggle[hidden] {
+  display: none;
+}
+
+.filter-note,
+.hours-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.hours-note:empty {
+  display: none;
 }
 
 .workspace {
@@ -277,17 +352,18 @@ a {
 
 .results {
   order: 2;
-  padding: 16px calc(16px + var(--safe-right)) 16px calc(16px + var(--safe-left));
+  min-width: 0;
+  padding: 12px calc(16px + var(--safe-right)) 12px calc(16px + var(--safe-left));
   scroll-margin-top: var(--header-h);
 }
 
 .results-heading h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.15rem;
 }
 
 .results-count {
-  margin: 4px 0 12px;
+  margin: 2px 0 8px;
   color: var(--muted);
 }
 
@@ -301,11 +377,12 @@ a {
 }
 
 .restroom-card {
-  margin: 0 0 12px;
-  padding: 14px 16px 8px;
+  margin: 0 0 10px;
+  padding: 12px 12px 4px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--card);
+  min-width: 0;
 }
 
 .restroom-card.is-active {
@@ -314,16 +391,17 @@ a {
 }
 
 .card-title {
-  margin: 0 0 4px;
+  margin: 0 0 2px;
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 1.05rem;
+  font-size: 1rem;
   font-weight: 600;
+  line-height: 1.3;
   text-align: left;
-  cursor: pointer;
+  overflow-wrap: anywhere;
 }
 
 .card-title:hover {
@@ -333,9 +411,10 @@ a {
 .address,
 .distance,
 .note {
-  margin: 0 0 6px;
+  margin: 0 0 2px;
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
 }
 
 .note {
@@ -343,11 +422,126 @@ a {
   overflow: hidden;
 }
 
+.modal .note {
+  max-height: none;
+  overflow: visible;
+}
+
+.hours {
+  margin: 2px 0;
+  font-size: 0.875rem;
+}
+
+.hours-open {
+  color: var(--teal-dark);
+  font-weight: 600;
+}
+
+.hours-closed,
+.hours-unknown,
+.hours-pending {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.hours-detail {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 0.92rem;
+  white-space: pre-line;
+}
+
+.hours-source {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.details-code {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 12px;
+}
+
+.details-code h3 {
+  margin: 8px 0;
+  font-size: 1.05rem;
+}
+
+.code-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.code-card {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.code-card.is-stale {
+  border-color: #e2b4b4;
+  background: #fff6f6;
+}
+
+.code-value {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.code-meta,
+.code-hidden,
+.code-stale {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.code-stale {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.code-votes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.code-votes .button,
+.code-votes .button-secondary {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.details-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.details-actions .button {
+  flex: 1 1 140px;
+}
+
+.leaflet-popup-content .popup-details {
+  min-height: 44px;
+  padding: 8px 0;
+}
+
 .badges {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 8px 0;
+  margin: 6px 0 2px;
 }
 
 .badge {
@@ -359,10 +553,35 @@ a {
   font-weight: 600;
 }
 
+.badge-code {
+  background: #efe6f6;
+  color: var(--purple);
+}
+
 .card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 8px;
+  margin: 6px 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.card-actions > .text-button {
+  min-height: 44px;
+  padding: 8px 2px;
+  text-align: left;
+  text-decoration: none;
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+
+.card-actions > .text-button:hover,
+.card-actions > .text-button:focus-visible {
+  text-decoration: underline;
+}
+
+.card-actions > .report-confirm {
+  grid-column: 1 / -1;
 }
 
 .text-button {
@@ -374,16 +593,45 @@ a {
   text-decoration: underline;
 }
 
+.review-actions .text-button[data-action="helpful"] {
+  margin-right: 4px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: #e5f4f6;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.review-actions .text-button[data-action="helpful"][aria-pressed="true"] {
+  background: var(--teal-dark);
+  color: #fff;
+  opacity: 1;
+}
+
+.review-actions .text-button[data-action="helpful"]:disabled {
+  cursor: default;
+}
+
+.review-actions .text-button[data-action="helpful"][aria-pressed="true"]:disabled {
+  opacity: 1;
+}
+
 .map-panel {
   position: relative;
+  z-index: 0;
   height: 220px;
   scroll-margin-top: var(--header-h);
+  /* Keep Leaflet's own z-index (controls at 1000, panes under that) inside
+     this box so attribution and zoom stay under the header and dialogs. */
+  isolation: isolate;
 }
 
 #map {
   width: 100%;
   height: 100%;
+  scroll-margin-top: var(--header-h);
   background: #d9e4e6;
+  isolation: isolate;
 }
 
 .leaflet-left {
@@ -661,8 +909,12 @@ body.modal-open {
 
 @media (max-width: 420px) {
   .site-header nav {
-    gap: 10px;
+    gap: 0;
     font-size: 0.92rem;
+  }
+
+  .site-header nav a {
+    padding: 0 6px;
   }
 
   .brand img {

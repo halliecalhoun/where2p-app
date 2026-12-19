@@ -59,6 +59,24 @@
         }
       }
     },
+    "helpful": {
+      ".read": false,
+      ".write": false,
+      "$restroomId": {
+        ".read": "$restroomId.beginsWith('refuge-') && $restroomId.length > 7",
+        ".write": false,
+        "$reviewId": {
+          ".write": "$restroomId.beginsWith('refuge-') && $restroomId.length > 7 && newData.exists() && ((!data.exists() && newData.child('count').val() == 1) || (data.exists() && newData.child('count').val() == data.child('count').val() + 1))",
+          ".validate": "newData.hasChildren(['count'])",
+          "count": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000000"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
     "$restroomId": {
       ".read": "$restroomId.beginsWith('refuge-') && $restroomId.length > 7",
       ".write": false,
