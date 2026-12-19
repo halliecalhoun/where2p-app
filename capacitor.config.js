@@ -23,7 +23,7 @@ const config = {
     // OpenStreetMap's tile policy wants an identifiable user agent.
     appendUserAgent: "Where2P",
     // Do not set limitsNavigationsToAppBoundDomains. Leaving it false lets the
-    // map tiles, Photon, Refuge Restrooms, and Firebase load.
+    // map tiles, Nominatim, Photon, Refuge Restrooms, and Firebase load.
   },
   // AnalyticsWithoutAdIdSupport links FirebaseAnalyticsCore instead of the
   // IDFA-enabled FirebaseAnalytics product. Do not add an App Tracking

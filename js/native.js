@@ -25,6 +25,10 @@
     },
     setScreen: function () {
       return Promise.resolve();
+    },
+    openUrl: function (url) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return Promise.resolve();
     }
   };
 
@@ -96,6 +100,16 @@
       screenName: screenName,
       screenClassOverride: screenName
     }).catch(function () {});
+  };
+
+  api.openUrl = function (url) {
+    return call("Browser", "open", {
+      url: url,
+      presentationStyle: "fullscreen",
+      toolbarColor: "#007c91"
+    }).catch(function () {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
   };
 
   // Consent is denied for ads. Analytics storage stays on. There is no ATT

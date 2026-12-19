@@ -1,0 +1,25 @@
+Browser copies used by the static site and the iOS app. Replace the file
+to upgrade the library, and keep this notice with it.
+
+js/vendor/opening_hours.js
+  opening_hours 3.16.0
+  https://github.com/opening-hours/opening_hours.js
+  License: LGPL-3.0-only
+  Copyright (c) opening_hours.js contributors
+  Unmodified build from the npm package (build/opening_hours.js).
+  This file is a separate script so it can be replaced under the LGPL.
+
+js/vendor/suncalc.js
+  suncalc 2.1.4
+  https://github.com/mourner/suncalc
+  License: BSD-2-Clause
+  Copyright (c) 2026, Volodymyr Agafonkin
+  Unmodified suncalc.cjs from the npm package. opening_hours uses it for
+  sunrise and sunset rules.
+
+js/vendor/tz-lookup.js
+  tz-lookup 6.1.25
+  https://github.com/evansiroky/node-geo-tz-lookup
+  License: CC0-1.0
+  Unmodified tz.js from the npm package. Maps a coordinate to an IANA
+  time zone so "Open now" uses the restroom's local time.

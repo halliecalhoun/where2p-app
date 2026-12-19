@@ -305,3 +305,42 @@ describe("Realtime Database door code rules", () => {
     }));
   });
 });
+
+const HELPFUL = "helpful/refuge-42/-Nexistingreview00001";
+
+describe("Realtime Database helpful vote rules", () => {
+  it("allows a first helpful vote of 1 and later votes that add 1", async () => {
+    await assertSucceeds(set(ref(database(), HELPFUL), { count: 1 }));
+    await assertSucceeds(set(ref(database(), HELPFUL), { count: 2 }));
+    await assertSucceeds(update(ref(database(), HELPFUL), { count: 3 }));
+    const snapshot = await assertSucceeds(get(ref(database(), "helpful/refuge-42")));
+    assert.equal(snapshot.child("-Nexistingreview00001").child("count").val(), 3);
+    await assertSucceeds(get(ref(database(), "helpful/refuge-100")));
+  });
+
+  it("rejects listing votes, the root, jumps, deletes, extra fields, and a non-refuge path", async () => {
+    await assertFails(get(ref(database(), "helpful")));
+    await assertFails(get(ref(database(), "/")));
+    await assertFails(set(ref(database(), "helpful/other-42/-Nabc"), { count: 1 }));
+    await assertFails(set(ref(database(), HELPFUL), { count: 0 }));
+    await assertFails(set(ref(database(), HELPFUL), { count: 2 }));
+    await assertFails(set(ref(database(), HELPFUL), { count: "1" }));
+    await assertSucceeds(set(ref(database(), HELPFUL), { count: 1 }));
+    await assertFails(set(ref(database(), HELPFUL), { count: 1 }));
+    await assertFails(set(ref(database(), HELPFUL), { count: 3 }));
+    await assertFails(set(ref(database(), HELPFUL), { count: 2, name: "Ada" }));
+    await assertFails(remove(ref(database(), HELPFUL)));
+    await assertFails(set(ref(database(), "helpful/refuge-42"), {
+      "-Nexistingreview00001": { count: 1 },
+    }));
+    await assertFails(set(ref(database(), HELPFUL), { count: 1000001 }));
+  });
+
+  it("still lets a review be created without a helpful field", async () => {
+    await assertSucceeds(set(push(ref(database(), RESTROOM)), validReview));
+    await assertFails(set(push(ref(database(), RESTROOM)), {
+      ...validReview,
+      helpful: 1,
+    }));
+  });
+});
