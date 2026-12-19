@@ -6,10 +6,6 @@
   var STORAGE_KEY = "where2p:last-query";
   var HIDDEN_REVIEWS_KEY = "where2p:hidden-reviews";
   var BLOCKED_NAMES_KEY = "where2p:blocked-names";
-  var HIDDEN_CODES_KEY = "where2p:hidden-codes";
-  var CODE_VOTES_KEY = "where2p:code-votes";
-  var CODE_SUBMITS_KEY = "where2p:code-submits";
-  var AUTHOR_NAME_KEY = "where2p:author-name";
 
   var map = null;
   var restroomLayer = null;
@@ -24,25 +20,8 @@
   var loadedReviews = { restroomId: "", entries: [] };
   var hiddenReviewIds = readJsonList(HIDDEN_REVIEWS_KEY);
   var blockedNames = readJsonList(BLOCKED_NAMES_KEY);
-  var hiddenCodeKeys = readJsonList(HIDDEN_CODES_KEY);
-  var currentCode = null;
-  var codeViewedKey = "";
   var lastFocus = null;
   var online = navigator.onLine !== false;
-  var currentPlaces = [];
-  var currentLabel = "";
-  var originPoint = null;
-  var detailsId = "";
-  var hoursAbort = null;
-  var hoursWatchdog = null;
-  var codeHasText = {};
-  var filters = {
-    accessible: false,
-    unisex: false,
-    changing_table: false,
-    open_now: false,
-    hide_unknown: false
-  };
 
   function init() {
     bindSkipLink();
@@ -182,50 +161,19 @@
 
     document.getElementById("results-list").addEventListener("click", function (event) {
       var card = event.target.closest(".restroom-card");
-      if (!card || event.target.closest("a")) {
+      if (!card) {
         return;
       }
-      var id = card.getAttribute("data-id");
-      var name = card.getAttribute("data-name");
       if (event.target.closest("[data-action='reviews']")) {
-        openReviews(id, name);
+        openReviews(card.getAttribute("data-id"), card.getAttribute("data-name"));
         return;
       }
       if (event.target.closest("[data-action='add']")) {
-        openAddReview(id, name);
+        openAddReview(card.getAttribute("data-id"), card.getAttribute("data-name"));
         return;
       }
-      if (event.target.closest("[data-action='directions']")) {
-        openDirections(id);
-        return;
-      }
-      if (event.target.closest("[data-action='code']")) {
-        openDetails(id, true);
-        return;
-      }
-      openDetails(id);
+      focusPlace(card.getAttribute("data-id"));
     });
-
-    var filtersEl = document.querySelector(".filters");
-    if (filtersEl) {
-      filtersEl.addEventListener("click", onFilterClick);
-    }
-    var detailsBody = document.getElementById("details-body");
-    if (detailsBody) {
-      detailsBody.addEventListener("click", onDetailsClick);
-    }
-    var mapEl = document.getElementById("map");
-    if (mapEl) {
-      mapEl.addEventListener("click", function (event) {
-        var button = event.target.closest("[data-popup-details]");
-        if (!button) {
-          return;
-        }
-        openDetails(button.getAttribute("data-popup-details"));
-      });
-    }
-    loadFilters();
-    bindDoorCode();
 
     document.getElementById("review-form").addEventListener("submit", submitReview);
     document.getElementById("reviews-list").addEventListener("click", onReviewClick);
@@ -250,7 +198,6 @@
       if (event.key === "Escape") {
         closeModal("review-modal");
         closeModal("reviews-modal");
-        closeModal("details-modal");
       }
     });
   }
@@ -407,8 +354,6 @@
 
   function loadRestrooms(lat, lng, label, id) {
     var where = label === "you" ? "you" : label;
-    originPoint = { lat: lat, lng: lng };
-    setHoursNote("");
     setStatus("Finding restrooms near " + where + "…");
     showOrigin(lat, lng, label === "you" ? "You are here" : label);
 
@@ -432,26 +377,8 @@
         return a.distanceMiles - b.distanceMiles;
       });
 
-      currentPlaces = dedupe(cleaned).map(function (place) {
-        var copy = Object.assign({}, place);
-        delete copy.openingHours;
-        copy.hoursMatchName = "";
-        var flags = window.Where2PHours && window.Where2PHours.amenityFlags(place);
-        if (flags) {
-          copy.accessible = flags.accessible;
-          copy.unisex = flags.unisex;
-          copy.changing_table = flags.changing_table;
-        } else {
-          copy.accessible = place.accessible === true;
-          copy.unisex = place.unisex === true;
-          copy.changing_table = place.changing_table === true;
-        }
-        return copy;
-      });
-      currentLabel = label;
-      renderRestrooms(currentPlaces, label, true);
+      renderRestrooms(dedupe(cleaned), label);
       setBusy(false, id);
-      loadHours(currentPlaces, id);
     }).catch(function () {
       if (id !== requestId) {
         setBusy(false, id);
@@ -462,17 +389,10 @@
     });
   }
 
-  function renderRestrooms(places, label, refit) {
+  function renderRestrooms(places, label) {
     var list = document.getElementById("results-list");
     var count = document.getElementById("results-count");
     var where = label === "you" ? "you" : label;
-    var hoursApi = window.Where2PHours;
-    var shown = places.filter(function (place) {
-      if (!hoursApi) {
-        return true;
-      }
-      return hoursApi.matchesFilters(place, filters, new Date());
-    });
     list.replaceChildren();
     markerById = {};
     if (restroomLayer) {
@@ -480,36 +400,21 @@
     }
 
     if (!places.length) {
-      count.textContent = hoursApi ? hoursApi.countText(0, 0, where) : "0 restrooms near " + where;
+      count.textContent = "0 restrooms near " + where;
       setListMessage("No restrooms found near " + where + ".");
-      if (refit !== false) {
-        fitMap();
-      }
+      fitMap();
       setStatus("");
       return;
     }
 
-    count.textContent = hoursApi
-      ? hoursApi.countText(shown.length, places.length, where)
-      : shown.length + " restrooms near " + where;
+    var noun = places.length === 1 ? "restroom" : "restrooms";
+    count.textContent = places.length + " " + noun + " near " + where;
 
-    if (!shown.length) {
-      setListMessage(hoursApi
-        ? hoursApi.emptyMessage(where, filters)
-        : "No restrooms match these filters near " + where + ".");
-      if (refit !== false) {
-        fitMap();
-      }
-      setStatus("");
-      return;
-    }
-
-    shown.forEach(function (place) {
+    places.forEach(function (place) {
       var id = String(place.id);
       var name = place.name && String(place.name).trim() ? String(place.name).trim() : "Public restroom";
       var address = formatAddress(place);
       var distance = formatMiles(place.distanceMiles);
-      var hours = hoursFor(place);
       var card = document.createElement("article");
       card.className = "restroom-card";
       card.setAttribute("data-id", id);
@@ -527,13 +432,8 @@
       if (distance) {
         card.appendChild(paragraph("distance", distance + " away"));
       }
-      card.appendChild(paragraph("hours hours-" + hours.state, hours.summary));
 
       var badges = badgesFor(place);
-      if (codeHasText[id] === true) {
-        badges = badges || badgeRow();
-        badges.appendChild(codeBadge());
-      }
       if (badges) {
         card.appendChild(badges);
       }
@@ -545,8 +445,6 @@
 
       var actions = document.createElement("div");
       actions.className = "card-actions";
-      actions.appendChild(actionButton("directions", "Directions"));
-      actions.appendChild(actionButton("code", "Door code"));
       actions.appendChild(actionButton("reviews", "See reviews"));
       actions.appendChild(actionButton("add", "Add review"));
       card.appendChild(actions);
@@ -558,7 +456,7 @@
           title: name,
           keyboard: true
         });
-        marker.bindPopup(popupHtml(id, name, address, distance, hours.summary));
+        marker.bindPopup(popupHtml(name, address, distance));
         marker.on("click", function () {
           highlight(id);
         });
@@ -567,11 +465,8 @@
       }
     });
 
-    if (refit !== false) {
-      fitMap();
-      setStatus("");
-    }
-    refreshCodeBadges(shown);
+    fitMap();
+    setStatus("");
   }
 
   function showOrigin(lat, lng, title) {
@@ -609,6 +504,7 @@
   }
 
   function focusPlace(id) {
+    track("restroom_view", { restroom_id: String(id) });
     highlight(id);
     var marker = markerById[id];
     if (!map || !marker) {
@@ -633,6 +529,7 @@
   }
 
   function openReviews(id, name) {
+    track("restroom_view", { restroom_id: String(id) });
     activeReview = { id: id, name: name };
     loadedReviews = { restroomId: "", entries: [] };
     document.getElementById("reviews-title").textContent = "Reviews for " + name;
@@ -641,7 +538,6 @@
     list.replaceChildren();
     list.appendChild(paragraph("empty", "Loading reviews…"));
     openModal("reviews-modal");
-    trackScreen("reviews");
 
     if (!database) {
       list.replaceChildren();
@@ -684,7 +580,6 @@
     document.getElementById("review-title").textContent = "Review " + name;
     document.getElementById("review-error").textContent = "";
     openModal("review-modal");
-    trackScreen("add_review");
   }
 
   function submitReview(event) {
@@ -742,6 +637,7 @@
     if (focusTarget) {
       focusTarget.focus();
     }
+    updateScreen();
   }
 
   function closeModal(id) {
@@ -750,15 +646,14 @@
       return;
     }
     modal.hidden = true;
+    updateScreen();
     if (document.querySelector(".modal:not([hidden])")) {
-      updateScreen();
       return;
     }
     document.body.classList.remove("modal-open");
     if (lastFocus && typeof lastFocus.focus === "function") {
       lastFocus.focus();
     }
-    updateScreen();
   }
 
   function showDirectoryError() {
@@ -766,8 +661,6 @@
       ? "The restroom directory didn't respond. Try again in a moment."
       : "You're offline. Reconnect, then try that search again.";
     setStatus(message);
-    currentPlaces = [];
-    setHoursNote("");
     document.getElementById("results-count").textContent = "";
     setListMessage(message);
   }
@@ -905,25 +798,17 @@
     });
   }
 
-  function amenityLabelsFor(place) {
-    if (window.Where2PHours && window.Where2PHours.amenityLabels) {
-      return window.Where2PHours.amenityLabels(place);
-    }
+  function badgesFor(place) {
     var labels = [];
-    if (place && place.accessible === true) {
+    if (place.accessible) {
       labels.push("Accessible");
     }
-    if (place && place.unisex === true) {
+    if (place.unisex) {
       labels.push("All-gender");
     }
-    if (place && place.changing_table === true) {
+    if (place.changing_table) {
       labels.push("Changing table");
     }
-    return labels;
-  }
-
-  function badgesFor(place) {
-    var labels = amenityLabelsFor(place);
     if (!labels.length) {
       return null;
     }
@@ -962,69 +847,6 @@
 
     note.textContent = [comment, directions].filter(Boolean).join(" ");
     return note;
-  }
-
-  function badgeRow() {
-    var wrap = document.createElement("div");
-    wrap.className = "badges";
-    return wrap;
-  }
-
-  function codeBadge() {
-    var badge = document.createElement("span");
-    badge.className = "badge badge-code";
-    badge.textContent = "Code";
-    return badge;
-  }
-
-  function paintCodeBadge(id) {
-    var cards = document.querySelectorAll(".restroom-card");
-    var key = String(id);
-    var card = null;
-    for (var i = 0; i < cards.length; i += 1) {
-      if (cards[i].getAttribute("data-id") === key) {
-        card = cards[i];
-        break;
-      }
-    }
-    if (!card || card.querySelector(".badge-code")) {
-      return;
-    }
-    var badges = card.querySelector(".badges");
-    if (!badges) {
-      badges = badgeRow();
-      var actions = card.querySelector(".card-actions");
-      card.insertBefore(badges, actions);
-    }
-    badges.appendChild(codeBadge());
-  }
-
-  function refreshCodeBadges(places) {
-    if (!database) {
-      return;
-    }
-    (places || []).forEach(function (place) {
-      var key = String(place.id);
-      if (Object.prototype.hasOwnProperty.call(codeHasText, key)) {
-        return;
-      }
-      codeHasText[key] = null;
-      database.ref(codePath(key)).once("value").then(function (snapshot) {
-        if (codeHasText[key] === true) {
-          paintCodeBadge(key);
-          return;
-        }
-        var data = snapshot.exists() ? snapshot.val() : null;
-        codeHasText[key] = !!(data && data.text);
-        if (codeHasText[key]) {
-          paintCodeBadge(key);
-        }
-      }).catch(function () {
-        if (codeHasText[key] !== true) {
-          delete codeHasText[key];
-        }
-      });
-    });
   }
 
   function actionButton(action, label) {
@@ -1150,8 +972,7 @@
     }
     rememberBlocked(name);
     renderLoadedReviews(true);
-    var message = "Reviews and door codes from " + (clean(name) || "that person") + " are hidden on this device.";
-    renderDoorCode();
+    var message = "Reviews from " + (clean(name) || "that reviewer") + " are hidden on this device.";
     setReviewsStatus(message);
     setStatus(message);
   }
@@ -1170,7 +991,7 @@
     });
     if (!shown) {
       list.appendChild(paragraph("empty", loadedReviews.entries.length
-        ? "No reviews to show. Reset hidden reviews and codes in the footer to see them again."
+        ? "No reviews to show. Reset hidden reviews in the footer to see them again."
         : "No reviews yet. Be the first to add one."));
     }
     if (moveFocus) {
@@ -1189,7 +1010,7 @@
     return null;
   }
 
-  function writeReport(restroomId, reviewId, reason, notices) {
+  function writeReport(restroomId, reviewId, reason) {
     var record = {
       restroomId: reviewPath(restroomId),
       reviewId: String(reviewId),
@@ -1198,28 +1019,19 @@
     if (reason) {
       record.reason = reason;
     }
-    var hidden = notices && notices.hidden
-      ? notices.hidden
-      : "Review hidden on this device. The report could not be sent.";
-    var sent = notices && notices.sent
-      ? notices.sent
-      : "Review reported and hidden on this device.";
-    function show(message) {
-      if (notices && notices.show) {
-        notices.show(message);
-        return;
-      }
-      setReviewsStatus(message);
-      setStatus(message);
-    }
+    var hidden = "Review hidden on this device. The report could not be sent.";
     if (!database || !isOnline()) {
-      show(hidden);
+      setReviewsStatus(hidden);
+      setStatus(hidden);
       return;
     }
     database.ref("reports").push(record).then(function () {
-      show(sent);
+      var sent = "Review reported and hidden on this device.";
+      setReviewsStatus(sent);
+      setStatus(sent);
     }).catch(function () {
-      show(hidden);
+      setReviewsStatus(hidden);
+      setStatus(hidden);
     });
   }
 
@@ -1260,21 +1072,18 @@
   function resetHiddenReviews() {
     hiddenReviewIds = [];
     blockedNames = [];
-    hiddenCodeKeys = [];
     try {
       localStorage.removeItem(HIDDEN_REVIEWS_KEY);
       localStorage.removeItem(BLOCKED_NAMES_KEY);
-      localStorage.removeItem(HIDDEN_CODES_KEY);
     } catch (error) {
       // The in-memory lists are already clear for this page view.
     }
-    setStatus("Hidden reviews and door codes are visible again.");
+    setStatus("Hidden reviews are visible again.");
     setReviewsStatus("");
     var modal = document.getElementById("reviews-modal");
     if (modal && !modal.hidden && loadedReviews.restroomId) {
       renderLoadedReviews(false);
     }
-    renderDoorCode();
   }
 
   function readJsonList(key) {
@@ -1335,7 +1144,7 @@
     return item;
   }
 
-  function popupHtml(id, name, address, distance, hoursSummary) {
+  function popupHtml(name, address, distance) {
     var html = "<strong>" + escapeHtml(name) + "</strong>";
     if (address) {
       html += "<br>" + escapeHtml(address);
@@ -1343,11 +1152,6 @@
     if (distance) {
       html += "<br>" + escapeHtml(distance + " away");
     }
-    if (hoursSummary) {
-      html += "<br>" + escapeHtml(hoursSummary);
-    }
-    html += '<br><button type="button" class="text-button popup-details" data-popup-details="' +
-      escapeHtml(id) + '">Details</button>';
     return html;
   }
 
@@ -1382,7 +1186,6 @@
   function updateScreen() {
     var review = document.getElementById("review-modal");
     var reviews = document.getElementById("reviews-modal");
-    var details = document.getElementById("details-modal");
     if (review && !review.hidden) {
       trackScreen("add_review");
       return;
@@ -1391,866 +1194,7 @@
       trackScreen("reviews");
       return;
     }
-    if (details && !details.hidden) {
-      trackScreen("restroom_details");
-      return;
-    }
     trackScreen("home");
-  }
-
-  function loadFilters() {
-    try {
-      var saved = JSON.parse(sessionStorage.getItem("where2p:filters") || "{}");
-      Object.keys(filters).forEach(function (key) {
-        filters[key] = !!saved[key];
-      });
-    } catch (error) {
-      // Defaults stay off when storage is blocked.
-    }
-    document.querySelectorAll("[data-filter]").forEach(function (button) {
-      var key = button.getAttribute("data-filter");
-      var on = !!filters[key];
-      button.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-    syncOpenNowNote();
-  }
-
-  function syncOpenNowNote() {
-    var hide = document.querySelector("[data-filter='hide_unknown']");
-    if (hide) {
-      hide.hidden = !filters.open_now;
-    }
-    var note = document.getElementById("open-now-note");
-    if (!note) {
-      return;
-    }
-    note.hidden = !filters.open_now;
-    note.textContent = filters.hide_unknown
-      ? "Only places confirmed open are shown."
-      : "Unknown hours stay visible. Many listings have no hours in OpenStreetMap.";
-  }
-
-  function onFilterClick(event) {
-    var button = event.target.closest("[data-filter]");
-    if (!button || button.disabled) {
-      return;
-    }
-    var key = button.getAttribute("data-filter");
-    if (!Object.prototype.hasOwnProperty.call(filters, key)) {
-      return;
-    }
-    filters[key] = !filters[key];
-    button.setAttribute("aria-pressed", filters[key] ? "true" : "false");
-    if (key === "open_now" || key === "hide_unknown") {
-      syncOpenNowNote();
-    }
-    try {
-      sessionStorage.setItem("where2p:filters", JSON.stringify(filters));
-    } catch (error) {
-      // The toggle still applies for this page view.
-    }
-    track("filter_toggle", {
-      filter_name: key,
-      enabled: filters[key] ? "true" : "false"
-    });
-    if (currentPlaces.length) {
-      renderRestrooms(currentPlaces, currentLabel, true);
-      refreshOpenDetails();
-    }
-  }
-
-  function hoursFor(place) {
-    if (!window.Where2PHours) {
-      return { state: "unknown", summary: "Hours unknown", detail: "Hours unknown." };
-    }
-    return window.Where2PHours.describe(
-      place.openingHours,
-      new Date(),
-      place.latitude,
-      place.longitude
-    );
-  }
-
-  function findPlace(id) {
-    var key = String(id);
-    for (var i = 0; i < currentPlaces.length; i += 1) {
-      if (String(currentPlaces[i].id) === key) {
-        return currentPlaces[i];
-      }
-    }
-    return null;
-  }
-
-  function openDetails(id, scrollToCode) {
-    var place = findPlace(id);
-    if (!place) {
-      return;
-    }
-    var modal = document.getElementById("details-modal");
-    var already = detailsId === String(place.id) && modal && !modal.hidden;
-    detailsId = String(place.id);
-    renderDetails(place);
-    if (already) {
-      if (scrollToCode) {
-        scrollDetailsToCode();
-      }
-      return;
-    }
-    loadDoorCode(detailsId);
-    highlight(detailsId);
-    openModal("details-modal");
-    if (scrollToCode) {
-      scrollDetailsToCode();
-    }
-    track("restroom_view", { restroom_id: detailsId });
-    trackScreen("restroom_details");
-  }
-
-  function scrollDetailsToCode() {
-    var modal = document.getElementById("details-modal");
-    var section = document.getElementById("details-code");
-    if (!modal || !section) {
-      return;
-    }
-    window.requestAnimationFrame(function () {
-      window.requestAnimationFrame(function () {
-        if (modal.hidden) {
-          return;
-        }
-        var modalTop = modal.getBoundingClientRect().top;
-        var sectionTop = section.getBoundingClientRect().top;
-        modal.scrollTop += sectionTop - modalTop - 12;
-        try {
-          section.focus({ preventScroll: true });
-        } catch (error) {
-          section.focus();
-        }
-      });
-    });
-  }
-
-  function refreshOpenDetails() {
-    var modal = document.getElementById("details-modal");
-    if (!detailsId || !modal || modal.hidden) {
-      return;
-    }
-    var place = findPlace(detailsId);
-    if (place) {
-      renderDetails(place);
-    }
-  }
-
-  function renderDetails(place) {
-    var name = place.name && String(place.name).trim() ? String(place.name).trim() : "Public restroom";
-    document.getElementById("details-title").textContent = name;
-    var body = document.getElementById("details-body");
-    var hours = hoursFor(place);
-    body.replaceChildren();
-    var address = formatAddress(place);
-    var distance = formatMiles(place.distanceMiles);
-    if (address) {
-      body.appendChild(paragraph("address", address));
-    }
-    if (distance) {
-      body.appendChild(paragraph("distance", distance + " away"));
-    }
-    body.appendChild(paragraph("hours hours-" + hours.state, hours.summary));
-    if (hours.detail && hours.detail !== hours.summary) {
-      body.appendChild(paragraph("hours-detail", hours.detail));
-    }
-    if (place.hoursMatchName) {
-      body.appendChild(paragraph("hours-source", "Hours matched to " + place.hoursMatchName + " on OpenStreetMap."));
-    }
-    var badges = badgesFor(place);
-    if (badges) {
-      body.appendChild(badges);
-    }
-    var note = noteFor(place);
-    if (note) {
-      body.appendChild(note);
-    }
-    var primary = document.createElement("div");
-    primary.className = "details-actions";
-    primary.appendChild(actionButton("directions", "Get directions"));
-    primary.appendChild(actionButton("map", "Show on map"));
-    primary.querySelector("[data-action='directions']").className = "button";
-    primary.querySelector("[data-action='map']").className = "button button-secondary";
-    body.appendChild(primary);
-    var actions = document.createElement("div");
-    actions.className = "card-actions";
-    actions.appendChild(actionButton("reviews", "See reviews"));
-    actions.appendChild(actionButton("add", "Add review"));
-    body.appendChild(actions);
-  }
-
-  function onDetailsClick(event) {
-    var button = event.target.closest("[data-action]");
-    if (!button || !detailsId) {
-      return;
-    }
-    var place = findPlace(detailsId);
-    if (!place) {
-      return;
-    }
-    var action = button.getAttribute("data-action");
-    if (action === "directions") {
-      openDirections(detailsId);
-    } else if (action === "map") {
-      closeModal("details-modal");
-      focusPlace(detailsId);
-    } else if (action === "reviews") {
-      openReviews(detailsId, place.name || "Public restroom");
-    } else if (action === "add") {
-      openAddReview(detailsId, place.name || "Public restroom");
-    }
-  }
-
-  function openDirections(id) {
-    var place = findPlace(id);
-    if (!place || !isFinite(Number(place.latitude)) || !isFinite(Number(place.longitude))) {
-      return;
-    }
-    track("get_directions", { restroom_id: String(place.id) });
-    var url = directionsUrl(Number(place.latitude), Number(place.longitude));
-    var native = window.Where2PNative;
-    if (native && typeof native.openUrl === "function") {
-      native.openUrl(url);
-      return;
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
-
-  function directionsUrl(lat, lng) {
-    var dest = lat.toFixed(6) + "," + lng.toFixed(6);
-    if (window.Where2PNative && window.Where2PNative.isNative) {
-      return "https://maps.apple.com/?daddr=" + encodeURIComponent(dest) + "&dirflg=w";
-    }
-    var route = ";" + dest;
-    if (originPoint && isFinite(originPoint.lat) && isFinite(originPoint.lng)) {
-      route = originPoint.lat.toFixed(6) + "," + originPoint.lng.toFixed(6) + ";" + dest;
-    }
-    return "https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot&route=" + encodeURIComponent(route);
-  }
-
-  function loadHours(places, id) {
-    var api = window.Where2PHours;
-    if (hoursAbort) {
-      hoursAbort.abort();
-    }
-    if (hoursWatchdog) {
-      clearTimeout(hoursWatchdog);
-      hoursWatchdog = null;
-    }
-    if (!places.length) {
-      return;
-    }
-    if (!api) {
-      finishHours(places, [], id, true);
-      return;
-    }
-    var controller = new AbortController();
-    hoursAbort = controller;
-    var query = "";
-    try {
-      query = api.buildOverpassQuery(places);
-    } catch (error) {
-      finishHours(places, [], id, true);
-      return;
-    }
-    if (!query) {
-      finishHours(places, [], id, false);
-      return;
-    }
-    var cached = readHoursCache(query);
-    if (cached) {
-      finishHours(places, cached, id, false);
-      return;
-    }
-    setHoursNote("Checking hours on OpenStreetMap…");
-    var settled = false;
-    function settle(elements, failed) {
-      if (settled || id !== requestId) {
-        return;
-      }
-      settled = true;
-      if (hoursWatchdog) {
-        clearTimeout(hoursWatchdog);
-        hoursWatchdog = null;
-      }
-      finishHours(places, elements, id, failed);
-    }
-    var anchor = places[0] || {};
-    var endpoints = api.endpointsFor(anchor.latitude, anchor.longitude);
-    var budget = (api.CLIENT_TIMEOUT_MS || 32000) * Math.max(1, endpoints.length) + 5000;
-    hoursWatchdog = setTimeout(function () {
-      controller.abort();
-      settle([], true);
-    }, budget);
-    fetchOverpass(endpoints, query, controller.signal).then(function (data) {
-      var elements = api.osmElementsFromOverpass(data);
-      if (api.hoursCacheable(elements)) {
-        writeHoursCache(query, elements);
-      }
-      settle(elements, false);
-    }).catch(function (error) {
-      if (error && error.name === "AbortError" && id !== requestId) {
-        return;
-      }
-      settle([], true);
-    });
-  }
-
-  function finishHours(places, elements, id, failed) {
-    if (id !== requestId) {
-      return;
-    }
-    setHoursNote(failed ? "Hours could not be loaded. These listings say Hours unknown." : "");
-    if (window.Where2PHours) {
-      currentPlaces = window.Where2PHours.attachHours(places, elements);
-    } else {
-      currentPlaces = places.map(function (place) {
-        return Object.assign({}, place, { openingHours: "", hoursMatchName: "" });
-      });
-    }
-    renderRestrooms(currentPlaces, currentLabel, !!filters.open_now);
-    refreshOpenDetails();
-  }
-
-  function fetchOverpass(endpoints, query, signal) {
-    function attempt(index) {
-      if (signal && signal.aborted) {
-        return Promise.reject(abortError());
-      }
-      if (index >= endpoints.length) {
-        return Promise.reject(new Error("overpass"));
-      }
-      var controller = new AbortController();
-      var timeoutMs = (window.Where2PHours && window.Where2PHours.CLIENT_TIMEOUT_MS) || 32000;
-      var timer = setTimeout(function () {
-        controller.abort();
-      }, timeoutMs);
-      function onAbort() {
-        controller.abort();
-      }
-      if (signal) {
-        signal.addEventListener("abort", onAbort);
-      }
-      return fetch(endpoints[index], {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
-        },
-        body: "data=" + encodeURIComponent(query),
-        signal: controller.signal
-      }).then(function (response) {
-        if (!response.ok) {
-          throw new Error("status");
-        }
-        return response.json();
-      }).then(function (data) {
-        clearTimeout(timer);
-        if (signal) {
-          signal.removeEventListener("abort", onAbort);
-        }
-        var hoursApi = window.Where2PHours;
-        if (!hoursApi || !hoursApi.overpassOk(data)) {
-          throw new Error("shape");
-        }
-        return data;
-      }).catch(function (error) {
-        clearTimeout(timer);
-        if (signal) {
-          signal.removeEventListener("abort", onAbort);
-        }
-        if (signal && signal.aborted) {
-          return Promise.reject(abortError());
-        }
-        return attempt(index + 1);
-      });
-    }
-    return attempt(0);
-  }
-
-  function abortError() {
-    var error = new Error("aborted");
-    error.name = "AbortError";
-    return error;
-  }
-
-  function hoursCacheKey(query) {
-    var hash = 5381;
-    for (var i = 0; i < query.length; i += 1) {
-      hash = ((hash << 5) + hash) ^ query.charCodeAt(i);
-    }
-    return (hash >>> 0).toString(36);
-  }
-
-  function readHoursCache(query) {
-    try {
-      var all = JSON.parse(sessionStorage.getItem("where2p:hours-cache") || "{}");
-      var hit = all[hoursCacheKey(query)];
-      if (!hit || !window.Where2PHours || !window.Where2PHours.hoursCacheable(hit.elements)) {
-        return null;
-      }
-      if (Date.now() - Number(hit.savedAt) > 30 * 60 * 1000) {
-        return null;
-      }
-      return hit.elements;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  function writeHoursCache(query, elements) {
-    if (!window.Where2PHours || !window.Where2PHours.hoursCacheable(elements)) {
-      return;
-    }
-    try {
-      var all = JSON.parse(sessionStorage.getItem("where2p:hours-cache") || "{}");
-      var keys = Object.keys(all);
-      if (keys.length > 5) {
-        delete all[keys[0]];
-      }
-      all[hoursCacheKey(query)] = {
-        savedAt: Date.now(),
-        elements: elements
-      };
-      var json = JSON.stringify(all);
-      if (json.length > 120000) {
-        return;
-      }
-      sessionStorage.setItem("where2p:hours-cache", json);
-    } catch (error) {
-      // A missed cache only means the next search asks Overpass again.
-    }
-  }
-
-  function setHoursNote(message) {
-    var node = document.getElementById("hours-note");
-    if (node) {
-      node.textContent = message || "";
-    }
-  }
-
-  function bindDoorCode() {
-    var form = document.getElementById("code-form");
-    var nameInput = document.getElementById("code-name");
-    if (nameInput && !nameInput.value) {
-      nameInput.value = rememberedAuthor();
-    }
-    if (form) {
-      form.addEventListener("submit", submitDoorCode);
-      form.addEventListener("click", function (event) {
-        var preset = event.target.closest("[data-code-preset]");
-        if (!preset) {
-          return;
-        }
-        var input = document.getElementById("code-text");
-        input.value = preset.getAttribute("data-code-preset");
-        input.focus();
-      });
-    }
-    var current = document.getElementById("code-current");
-    if (current) {
-      current.addEventListener("click", onCodeClick);
-      current.addEventListener("submit", onCodeReportSubmit);
-    }
-  }
-
-  function rememberedAuthor() {
-    try {
-      return localStorage.getItem(AUTHOR_NAME_KEY) || "";
-    } catch (error) {
-      return "";
-    }
-  }
-
-  function codePath(id) {
-    return "codes/" + reviewPath(id);
-  }
-
-  function loadDoorCode(id) {
-    currentCode = { restroomId: String(id), data: null, status: "loading" };
-    codeViewedKey = "";
-    setCodeError("");
-    renderDoorCode();
-    if (!database) {
-      currentCode.status = "unavailable";
-      renderDoorCode();
-      return;
-    }
-    var requested = String(id);
-    database.ref(codePath(id)).once("value").then(function (snapshot) {
-      if (!currentCode || currentCode.restroomId !== requested) {
-        return;
-      }
-      currentCode.data = snapshot.exists() ? snapshot.val() : null;
-      currentCode.status = "ready";
-      if (currentCode.data && currentCode.data.text) {
-        codeHasText[requested] = true;
-        paintCodeBadge(requested);
-      }
-      renderDoorCode();
-    }).catch(function () {
-      if (!currentCode || currentCode.restroomId !== requested) {
-        return;
-      }
-      currentCode.status = "unavailable";
-      renderDoorCode();
-    });
-  }
-
-  function renderDoorCode() {
-    var box = document.getElementById("code-current");
-    if (!box) {
-      return;
-    }
-    box.replaceChildren();
-    if (!currentCode) {
-      return;
-    }
-    var codes = window.Where2PCodes;
-    if (currentCode.status === "loading") {
-      box.appendChild(paragraph("code-meta", "Loading code…"));
-      return;
-    }
-    if (currentCode.status === "unavailable") {
-      box.appendChild(paragraph("code-meta", isOnline()
-        ? "Codes are unavailable right now."
-        : "You're offline, so the door code can't load."));
-      return;
-    }
-    var data = currentCode.data;
-    if (!data || !data.text) {
-      box.appendChild(paragraph("code-meta", "No code yet."));
-      return;
-    }
-    if (doorCodeHidden(currentCode.restroomId, data)) {
-      box.appendChild(paragraph("code-hidden", "This code is hidden on this device."));
-      return;
-    }
-    var viewKey = codes.hiddenKey(reviewPath(currentCode.restroomId), data.updatedAt);
-    if (codeViewedKey !== viewKey) {
-      codeViewedKey = viewKey;
-      track("code_view", { restroom_id: currentCode.restroomId });
-    }
-    var card = document.createElement("div");
-    card.className = "code-card";
-    if (codes.isStale(data, Date.now())) {
-      card.classList.add("is-stale");
-    }
-    var value = document.createElement("p");
-    value.className = "code-value";
-    value.textContent = data.text;
-    card.appendChild(value);
-    var when = codes.relativeTime(data.updatedAt, Date.now());
-    var meta = document.createElement("p");
-    meta.className = "code-meta";
-    meta.textContent = "Updated " + (when || "recently") + (data.name ? " by " + data.name : "") + ".";
-    card.appendChild(meta);
-    if (card.classList.contains("is-stale")) {
-      card.appendChild(paragraph("code-stale", "People say this didn't work recently."));
-    }
-    var votes = document.createElement("div");
-    votes.className = "code-votes";
-    var works = actionButton("code-works", "Still works (" + countLabel(data.works) + ")");
-    var fails = actionButton("code-fails", "Didn't work (" + countLabel(data.fails) + ")");
-    works.className = "button";
-    fails.className = "button button-secondary";
-    var prior = localCodeVote(currentCode.restroomId, data.updatedAt);
-    if (prior) {
-      works.disabled = true;
-      fails.disabled = true;
-    }
-    votes.appendChild(works);
-    votes.appendChild(fails);
-    card.appendChild(votes);
-    if (prior) {
-      card.appendChild(paragraph("code-meta", prior === "works"
-        ? "You said this still works."
-        : "You said this didn't work."));
-    }
-    var actions = document.createElement("div");
-    actions.className = "card-actions";
-    actions.id = "code-actions";
-    var report = actionButton("code-report", "Report");
-    report.setAttribute("aria-label", "Report this door code");
-    actions.appendChild(report);
-    if (data.name) {
-      var block = actionButton("code-block", "Block name");
-      block.setAttribute("aria-label", "Block " + data.name);
-      actions.appendChild(block);
-    }
-    card.appendChild(actions);
-    box.appendChild(card);
-  }
-
-  function countLabel(value) {
-    var count = Number(value);
-    return isFinite(count) && count > 0 ? String(count) : "0";
-  }
-
-  function doorCodeHidden(restroomId, data) {
-    if (!data) {
-      return false;
-    }
-    var key = window.Where2PCodes.hiddenKey(reviewPath(restroomId), data.updatedAt);
-    if (hiddenCodeKeys.indexOf(key) !== -1) {
-      return true;
-    }
-    var normalized = normalizeName(data.name);
-    return !!normalized && blockedNames.indexOf(normalized) !== -1;
-  }
-
-  function submitDoorCode(event) {
-    event.preventDefault();
-    var codes = window.Where2PCodes;
-    var error = document.getElementById("code-error");
-    var textProblem = codes.textError(document.getElementById("code-text").value);
-    var nameProblem = codes.nameError(document.getElementById("code-name").value);
-    if (textProblem || nameProblem) {
-      error.textContent = textProblem || nameProblem;
-      return;
-    }
-    if (!detailsId) {
-      return;
-    }
-    if (!isOnline()) {
-      error.textContent = "You're offline. Reconnect, then try saving that code again.";
-      return;
-    }
-    if (!database) {
-      error.textContent = "Codes can't be saved right now.";
-      return;
-    }
-    var submits = readJsonObject(CODE_SUBMITS_KEY);
-    var pathKey = reviewPath(detailsId);
-    if (Date.now() - (Number(submits[pathKey]) || 0) < codes.SUBMIT_WAIT_MS) {
-      error.textContent = "Wait a moment before saving another code here.";
-      return;
-    }
-    var record = codes.newCode(
-      document.getElementById("code-text").value,
-      document.getElementById("code-name").value,
-      Date.now()
-    );
-    var button = event.target.querySelector("button[type='submit']");
-    button.disabled = true;
-    var requested = detailsId;
-    database.ref(codePath(requested)).set(record).then(function () {
-      submits[pathKey] = Date.now();
-      writeJsonObject(CODE_SUBMITS_KEY, submits);
-      try {
-        localStorage.setItem(AUTHOR_NAME_KEY, record.name);
-      } catch (storageError) {
-        // The name still went out with this code.
-      }
-      document.getElementById("code-text").value = "";
-      error.textContent = "";
-      if (currentCode && currentCode.restroomId === requested) {
-        currentCode.data = record;
-        currentCode.status = "ready";
-        codeViewedKey = "";
-        renderDoorCode();
-      }
-      codeHasText[String(requested)] = true;
-      paintCodeBadge(requested);
-      track("code_submit", { restroom_id: requested });
-      setStatus("Door code saved.");
-    }).catch(function () {
-      error.textContent = "Couldn't save that code. Try again.";
-    }).then(function () {
-      button.disabled = false;
-    });
-  }
-
-  function onCodeClick(event) {
-    var button = event.target.closest("[data-action]");
-    if (!button || !currentCode || !currentCode.data) {
-      return;
-    }
-    var action = button.getAttribute("data-action");
-    if (action === "code-works") {
-      voteDoorCode("works");
-    } else if (action === "code-fails") {
-      voteDoorCode("didnt_work");
-    } else if (action === "code-report") {
-      showCodeReport();
-    } else if (action === "code-block") {
-      showCodeBlock();
-    } else if (action === "code-cancel") {
-      renderDoorCode();
-    } else if (action === "code-confirm-block") {
-      blockCodeAuthor(currentCode.data.name);
-    }
-  }
-
-  function onCodeReportSubmit(event) {
-    var form = event.target;
-    if (!form || form.getAttribute("data-action") !== "code-confirm-report") {
-      return;
-    }
-    event.preventDefault();
-    if (!currentCode || !currentCode.data) {
-      return;
-    }
-    var input = form.querySelector("input[name='reason']");
-    var reason = input ? input.value.trim().slice(0, 200) : "";
-    var data = currentCode.data;
-    var key = window.Where2PCodes.hiddenKey(reviewPath(currentCode.restroomId), data.updatedAt);
-    if (hiddenCodeKeys.indexOf(key) === -1) {
-      hiddenCodeKeys.push(key);
-      writeJsonList(HIDDEN_CODES_KEY, hiddenCodeKeys);
-    }
-    renderDoorCode();
-    setCodeError("");
-    writeReport(currentCode.restroomId, window.Where2PCodes.REPORT_ID, reason, {
-      hidden: "Code hidden on this device. The report could not be sent.",
-      sent: "Code reported and hidden on this device.",
-      show: function (message) {
-        setCodeError("");
-        setStatus(message);
-      }
-    });
-  }
-
-  function showCodeReport() {
-    var actions = document.getElementById("code-actions");
-    if (!actions) {
-      return;
-    }
-    actions.replaceChildren();
-    var form = document.createElement("form");
-    form.className = "report-confirm";
-    form.setAttribute("data-action", "code-confirm-report");
-    var lead = document.createElement("p");
-    lead.textContent = "Report this code? It will be hidden on this device.";
-    var label = document.createElement("label");
-    label.textContent = "Reason (optional)";
-    var input = document.createElement("input");
-    input.type = "text";
-    input.name = "reason";
-    input.maxLength = 200;
-    input.autocomplete = "off";
-    label.appendChild(input);
-    var row = document.createElement("div");
-    row.className = "review-actions";
-    var submit = document.createElement("button");
-    submit.type = "submit";
-    submit.className = "text-button";
-    submit.textContent = "Report";
-    row.appendChild(submit);
-    row.appendChild(actionButton("code-cancel", "Cancel"));
-    form.appendChild(lead);
-    form.appendChild(label);
-    form.appendChild(row);
-    actions.appendChild(form);
-    input.focus();
-  }
-
-  function showCodeBlock() {
-    var actions = document.getElementById("code-actions");
-    if (!actions || !currentCode || !currentCode.data) {
-      return;
-    }
-    var name = currentCode.data.name || "this person";
-    actions.replaceChildren();
-    var box = document.createElement("div");
-    box.className = "report-confirm";
-    var lead = document.createElement("p");
-    lead.textContent = "Block " + name + "? Their reviews and door codes will be hidden on this device.";
-    var row = document.createElement("div");
-    row.className = "review-actions";
-    row.appendChild(actionButton("code-confirm-block", "Block name"));
-    row.appendChild(actionButton("code-cancel", "Cancel"));
-    box.appendChild(lead);
-    box.appendChild(row);
-    actions.appendChild(box);
-    row.querySelector("button").focus();
-  }
-
-  function blockCodeAuthor(name) {
-    rememberBlocked(name);
-    renderDoorCode();
-    var message = "Reviews and door codes from " + (clean(name) || "that person") + " are hidden on this device.";
-    setStatus(message);
-  }
-
-  function voteDoorCode(vote) {
-    var codes = window.Where2PCodes;
-    if (!database || !currentCode || !currentCode.data || !detailsId) {
-      return;
-    }
-    if (localCodeVote(detailsId, currentCode.data.updatedAt)) {
-      setCodeError("You already voted on this code from this device.");
-      return;
-    }
-    if (!isOnline()) {
-      setCodeError("You're offline. Reconnect, then try that vote again.");
-      return;
-    }
-    var expectedAt = currentCode.data.updatedAt;
-    var requested = detailsId;
-    var next = codes.votedCode(currentCode.data, vote, Date.now());
-    database.ref(codePath(requested)).set(next).then(function () {
-      if (!currentCode || currentCode.restroomId !== requested) {
-        return;
-      }
-      rememberCodeVote(requested, expectedAt, vote);
-      currentCode.data = next;
-      currentCode.status = "ready";
-      renderDoorCode();
-      setCodeError("");
-      track("code_vote", {
-        restroom_id: requested,
-        vote: vote
-      });
-    }).catch(function () {
-      setCodeError("Couldn't save that vote. The code may have changed.");
-      loadDoorCode(requested);
-    });
-  }
-
-  function localCodeVote(restroomId, updatedAt) {
-    var entry = readJsonObject(CODE_VOTES_KEY)[reviewPath(restroomId)];
-    if (!entry || Number(entry.updatedAt) !== Number(updatedAt)) {
-      return "";
-    }
-    return entry.vote === "works" || entry.vote === "didnt_work" ? entry.vote : "";
-  }
-
-  function rememberCodeVote(restroomId, updatedAt, vote) {
-    var all = readJsonObject(CODE_VOTES_KEY);
-    all[reviewPath(restroomId)] = { updatedAt: updatedAt, vote: vote };
-    writeJsonObject(CODE_VOTES_KEY, all);
-  }
-
-  function setCodeError(message) {
-    var node = document.getElementById("code-error");
-    if (node) {
-      node.textContent = message || "";
-    }
-  }
-
-  function readJsonObject(key) {
-    try {
-      var parsed = JSON.parse(localStorage.getItem(key) || "{}");
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return {};
-      }
-      return parsed;
-    } catch (error) {
-      return {};
-    }
-  }
-
-  function writeJsonObject(key, value) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (error) {
-      // The in-memory vote still applies for this page view.
-    }
   }
 
   init();
